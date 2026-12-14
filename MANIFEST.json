@@ -2,23 +2,23 @@
   "files": {
     ".codex/hooks.json": {
       "mode": "0o644",
-      "sha256": "5e77c4fd6fc16de439e07e1538c8be460a5a07bbd1e5aa6b942b5fa10d68bb4e"
+      "sha256": "3dab41889648fc4e0d01ccac76c62610ed29b908ab839059168ef546f22ea5c1"
     },
     ".codex/hooks/lifecycle.py": {
       "mode": "0o644",
-      "sha256": "17728e7c9d54e7788c037594271349662c5c1db36463ef56dcabd7149db14fae"
+      "sha256": "11f7e7cb853706850cf5aa19d35b51ad9c162f4ff4f4530db882f797dd376fff"
     },
     "AGENTS.md": {
       "mode": "0o644",
-      "sha256": "ba2272fee09ecff631ef0f435cd620ee71624f62db66132f3858aa68b4f0695c"
+      "sha256": "e38dcdc1bf26508ba19ba86ea3020d198174f68655fad668f3e33b9d8a184853"
     },
     "ARCHITECTURE.md": {
       "mode": "0o644",
-      "sha256": "958a9a07820bc03c371e562a74fe45cf611acbb9e156367bae722b53cd245c5f"
+      "sha256": "404ac3577452015e160f35c4e24c9d2b7f8c2f4129b57f6c14ceb143381f1c8f"
     },
     "CONTRIBUTING.md": {
       "mode": "0o644",
-      "sha256": "4508a3d62ed48b9b6dd98984df718e7a970c4f55529cded789c7a6967131e453"
+      "sha256": "8aec63d4f30dd7ea9d22ab63aa8e5ea7f41d259e3e4c803d0ca6922f55f590c4"
     },
     "IMPORT.md": {
       "mode": "0o644",
@@ -30,19 +30,19 @@
     },
     "LICENSE-REVIEW.md": {
       "mode": "0o644",
-      "sha256": "dca123d3205468ba7e8199dbcfef639e3bf8697d43467944e58770a8b02877cb"
+      "sha256": "00218975abb6845c270cd8022c2f84279f48b1381736c336618ce170ec0abead"
     },
     "PLATFORMS.md": {
       "mode": "0o644",
-      "sha256": "76604d807d6b761564ea3a8040697e8f010ba071f417766cfc592608118ee384"
+      "sha256": "d293dd47c67bc165c202ba92049635b80da32d653a4a3673a5861d2483ab92cf"
     },
     "QUICKSTART.md": {
       "mode": "0o644",
-      "sha256": "1fdfc77e88489670b2180b9211f502995212c12824834671de45fbfad8f0351b"
+      "sha256": "51adc8087cad8c1d72d9255e9cdb109a3a5ce39cd166cd22ed5577e4c846cb94"
     },
     "README.md": {
       "mode": "0o644",
-      "sha256": "4375b4c949b3923755cc4dbc269781520f59a1d1e2e169406367b4494d23d0ca"
+      "sha256": "10431393c24c0406c0d38d9b788a423bcc0b1814a8c194b490bd4f7b5d0eff46"
     },
     "RELEASE-NOTES-v0.1.0.md": {
       "mode": "0o644",
@@ -56,6 +56,10 @@
       "mode": "0o644",
       "sha256": "c69dedd41406860806fda6e81d6d52e32eb4e28f2593d2cb1bf987d4c3bd7d20"
     },
+    "RELEASE-NOTES-v0.2.0.md": {
+      "mode": "0o644",
+      "sha256": "515eeaa906fb891cb110b9ceabef5b250e57073754c7df7d275797d8190efc49"
+    },
     "SECURITY.md": {
       "mode": "0o644",
       "sha256": "318e05cd8faf8154f165e25b8413c4c31f149510909aa5cbdf71898c839e212e"
@@ -66,7 +70,7 @@
     },
     "bin/graph": {
       "mode": "0o755",
-      "sha256": "598c5432ac344ed72b33547e5a887053bd0efe6558719ce28fc985d0fcd3f93b"
+      "sha256": "231c7789a273b81ac510475ce06128d3829db0d37369c447fca6ec2bd080626d"
     },
     "ci/archive.py": {
       "mode": "0o644",
@@ -74,7 +78,7 @@
     },
     "ci/check.py": {
       "mode": "0o644",
-      "sha256": "afe599cbb526fc38574b995bb23826ad551b8d596789bef0847606d73ea04419"
+      "sha256": "9e14a04557261f496301f7d8d253affe926f30c2c3240ce3d9a4c1473156a75a"
     },
     "ci/smoke.yml.example": {
       "mode": "0o644",
@@ -84,37 +88,45 @@
       "mode": "0o644",
       "sha256": "2a3ec7b29a81eaa6a9b6989e6f4976e465b9b08bf46ff2a4e8d105f794ee8970"
     },
+    "ci/test_custody.py": {
+      "mode": "0o644",
+      "sha256": "5171e9f263e7005d82aacc2c8902c8930a6b2409ae459cdc00c0e250f12ae440"
+    },
     "ci/test_doctor.py": {
       "mode": "0o644",
       "sha256": "f0a8d1b1a9619f6f928de4d71d71f0bdc2043359234643d3e14a76458748381a"
     },
     "ci/test_enrollment.py": {
       "mode": "0o644",
-      "sha256": "c9dd947bdba66e83a11dbc39da9a04fb45da52a37e54be79d9584fe4c1b2321b"
+      "sha256": "e8bc6b451bffe668a38f4fbc085287ac951bf52df9a034346881850c429d4675"
     },
     "ci/test_entrypoints.py": {
       "mode": "0o644",
-      "sha256": "a7895bf77cd8531a6a285a501f7c6d74dcb129994167391788df7913de57b327"
+      "sha256": "93488b10f73f6708cec7f99fc760fd2bfa4187c00258f28634a7b44c5c73d296"
     },
     "ci/test_first_issue.py": {
       "mode": "0o644",
       "sha256": "2933d38e01aa1d5a44455cbe82e8b4df429ecb61260f68710b14eb23e9cb620e"
     },
+    "ci/test_inference.py": {
+      "mode": "0o644",
+      "sha256": "3f814176b9c9502a2f25eef2c0f5bb8a52f20db755c87a1f746d926ef9a3ad09"
+    },
     "ci/test_library.py": {
       "mode": "0o644",
-      "sha256": "ad774ec4bf40fda5c7912dacdd896365a9d7bd8bc509cdc69cda829cb3db6afc"
+      "sha256": "9693aab38cdec50a2cad77afdacad93a1ca66446ffaad0ce562532306e182434"
     },
     "ci/test_linux_profile.py": {
       "mode": "0o644",
-      "sha256": "71b9bd9e686d958cf2f1cc2b7e2c1152149226ff0ab7ea3d9f1aa0997a70d3e6"
+      "sha256": "eac56d028e591340b673a0fcbbee422e17af2851e7ad26f2dadec65835bc0b11"
     },
     "ci/test_queue.py": {
       "mode": "0o644",
-      "sha256": "2b47e65188d3a6502f3ca0e9632f7757dc0fa60ad5846b4dbf5ea6b1d0f651e4"
+      "sha256": "8db43b7d161ed5e2086027cddaec967b69883e25ad216cb2ff76a288a31322ba"
     },
     "ci/test_recovery.py": {
       "mode": "0o644",
-      "sha256": "8963bc8e8e3d6380c1dbbe84a50d4f9eea3b650b5adb3b08b578399c64aa3eb0"
+      "sha256": "45aa909712ddc6e75514e3da20327dab1588530621c1cf1ebff2dae3c8489889"
     },
     "ci/test_repo_check.py": {
       "mode": "0o644",
@@ -126,15 +138,19 @@
     },
     "ci/test_update.py": {
       "mode": "0o644",
-      "sha256": "bd1565c331017fbbb578608cc89835e483aa3008ce0f7596f216ce03fcb3bf8b"
+      "sha256": "a9f9dda4c77f2fe18510ef1de14be0b5ac4e0f068dd2aea45bfcdaabcaa53bc6"
     },
     "docs/GUIDANCE-REVIEW.md": {
       "mode": "0o644",
-      "sha256": "15b2f93b1ba3b53f893ab96d6f52172f494736a1ca42e0eca1fe4ff8a7d2b19c"
+      "sha256": "fa68818175af5e551bb768b5515e761bcf141e182ea5f1549198b79b7f1daae4"
+    },
+    "docs/INFERENCE.md": {
+      "mode": "0o644",
+      "sha256": "ea3f9d917ca4894361b2020b84876b89d3f916770b2c79531881ed33a7e20bf8"
     },
     "docs/LIBRARY.md": {
       "mode": "0o644",
-      "sha256": "9ea07f11c25a9b2ded6c793a34f28884c18d0771d6da86bc91d130525cbe12f9"
+      "sha256": "854ecf7fb873b8159fb643147c1e7610481d1c815744273ab4badd78cb29e9b5"
     },
     "docs/wiki/Community-and-Upkeep.md": {
       "mode": "0o644",
@@ -142,23 +158,23 @@
     },
     "docs/wiki/Enrollment-and-Readiness.md": {
       "mode": "0o644",
-      "sha256": "4d18091588baa8720a60069f05bd687ec0db21d249059cdd4e10ae00e63a08c6"
+      "sha256": "9fff518938df1dc12f017169c6c9bf9db19d06eb71283f3930ac403aba79258d"
     },
     "docs/wiki/First-Workflow.md": {
       "mode": "0o644",
-      "sha256": "241ece27098f75f5d53e708ee8399cae65e8ec67a72632b467b551d0282c2103"
+      "sha256": "5e0b75a16e96d6c2d4072ee6b76bfc73940c4369be4c50ef79302d5ca8813536"
     },
     "docs/wiki/Home.md": {
       "mode": "0o644",
-      "sha256": "b9061d532eae48adfceb6db3003747d8482fa1fc5519d19695be56626559bba9"
+      "sha256": "d172a8cdd73b53ea21e6a6abb8f95170daab6f31b796f04c2ca6f706f4e7d31b"
     },
     "docs/wiki/Playbooks-and-Skills.md": {
       "mode": "0o644",
-      "sha256": "2499e89113dee336d6366405c7a2025e6f2c00b913dba97b6747b93f9ec78316"
+      "sha256": "1c6a6b36a206d1a1b68972d959b54aa2874f512f89bd7962b81ebf431214f257"
     },
     "docs/wiki/Troubleshooting-and-Recovery.md": {
       "mode": "0o644",
-      "sha256": "07dd48146dea6dc82664d36645dce739a07496404e01ac0d3227916d31365b25"
+      "sha256": "8641cbd7be2b025ea971f03f97103e50ae919851b5703e36b8a1a6808bb6559c"
     },
     "docs/wiki/_Sidebar.md": {
       "mode": "0o644",
@@ -182,31 +198,35 @@
     },
     "graph_macos.py": {
       "mode": "0o755",
-      "sha256": "e226a21a8600b2d60619063e4e9a4a69f7f37b1b7b3215b19db03276eca6ee57"
+      "sha256": "450acb9772e8ef267e490d6f1006211d5ef5098a5a1a597f8941f96fdb6cf3b7"
     },
     "graph_platform.py": {
       "mode": "0o644",
-      "sha256": "5754a9d259b9d52240c519cf48eceec97ec1a3c253d2d80b7c17bf4bb15a7703"
+      "sha256": "e5967ddd9bfaecc7e9bff84874899dd056d874aab18f58adde1803902b603919"
     },
     "graph_update.py": {
       "mode": "0o644",
-      "sha256": "6025f0fbd6ef7646979cbfc187cc994e34e52c2d56749194ed6c989dced88302"
+      "sha256": "008ee29195e1de922111b500ebfe4f15f054624dce5d99d6d79b270447337f2b"
     },
     "graph_windows.py": {
       "mode": "0o644",
-      "sha256": "aecb2a41f15a5cbd01deffc7311f0bb5c76eb10b229341de86633a1d4f5e7fb1"
+      "sha256": "d96638d162f83cc10507053442b37c674119da1927c330568cfefd290117bd77"
     },
     "graph_windows_native.py": {
       "mode": "0o644",
       "sha256": "66cf56e9a9e05b6827fe0aec1adc59dbf3af9c203d13c8a0d27e7813235b23c3"
     },
+    "inference.py": {
+      "mode": "0o644",
+      "sha256": "321eece5c02c0225fceeba98c9170546003863446ae2725b04b356bbee81dfcd"
+    },
     "library.py": {
       "mode": "0o644",
-      "sha256": "7dabd0df41d7cd19de64c9740ddde459c6e09da2e76877a821cf8122b7866ca0"
+      "sha256": "049c91025377ef90961250f9fefda5a3ed5897db5aeb0990d1b626bde9744b5f"
     },
     "playbooks/architecture-decision.md": {
       "mode": "0o644",
-      "sha256": "4086e8120ed4f41dbb2da544166014922fba582cf5c529eb15cc0db49e95c887"
+      "sha256": "325a0db3017fa5a9f23c2a9b626978f05388d065a97bc77ced4f7bf1282c0d5c"
     },
     "playbooks/autonomous-issue-to-pr.md": {
       "mode": "0o644",
@@ -220,17 +240,21 @@
       "mode": "0o644",
       "sha256": "f27107c41fdafff53272285828c8a413f61b68a510b8d5a3ea89fb95daa97068"
     },
+    "playbooks/design-and-prototype.md": {
+      "mode": "0o644",
+      "sha256": "f1a304d4c09e7979191e614f3686120710a805b8cc63a5b608f63c3b86997925"
+    },
     "playbooks/diagnose-and-repair.md": {
       "mode": "0o644",
-      "sha256": "e5f0862065291db3dd08ff54ce14ada95304a49f149d93fa4001f22d2c326896"
+      "sha256": "31bc5a27811dc8b4af35f508d9f86e4a15ae54cf76b06ec9d4f63b73c34ee593"
     },
     "playbooks/document-and-verify.md": {
       "mode": "0o644",
-      "sha256": "20a122bbda2e84a1c6b17479756c04a3a95cd0b907655262d042a4427a8888ba"
+      "sha256": "afcf270d485fdb05322f98643459cf863cda8b8f8f54581114d9574692ec3cb3"
     },
     "playbooks/implement-and-deliver.md": {
       "mode": "0o644",
-      "sha256": "593bd56ecd6111663c2347576c4d5612e31fda3d190d21ab4980263d8cc66974"
+      "sha256": "28b97a94dac9a74c55a4cb443532c3e8dd1d413ea5cbe4d0ec4927dce5ff0847"
     },
     "playbooks/independent-review.md": {
       "mode": "0o644",
@@ -238,7 +262,7 @@
     },
     "playbooks/integrate-and-verify.md": {
       "mode": "0o644",
-      "sha256": "6cdee5f2b5f6e3ee4b90be6fde0ce413000a5478bca63935e07e638a5d9aebdf"
+      "sha256": "3654c7d2ee845b809f48bcf98c3a2bfb45c3160754c54b5a00d1bd7c017cd20d"
     },
     "playbooks/investigate-and-recommend.md": {
       "mode": "0o644",
@@ -264,13 +288,17 @@
       "mode": "0o644",
       "sha256": "3263d3c260145a13d74b2958bcd35c49abc56da685e447204fa9ce64b82bd465"
     },
+    "playbooks/plan-large-delivery.md": {
+      "mode": "0o644",
+      "sha256": "75e11e137225865d1a905cc163f6296e23556a496adb66bfe338495ba8a3edfc"
+    },
     "playbooks/pr-maintenance.md": {
       "mode": "0o644",
       "sha256": "c362332758098b3407e98bb5b224b0713f38260e284372e6ed481809a09da688"
     },
     "playbooks/prepare-draft-pr.md": {
       "mode": "0o644",
-      "sha256": "792c503f898d5a4fb5862696596f3e6da12c88bc4c86a0a071b53743e58eed9a"
+      "sha256": "26c214364c27333f186aab767b8ca0d51ae70230aeee77c400ffde4952c34820"
     },
     "playbooks/rapid-prototype.md": {
       "mode": "0o644",
@@ -278,7 +306,7 @@
     },
     "playbooks/release-and-disposition.md": {
       "mode": "0o644",
-      "sha256": "f8244670c11c0ddf8d7d7888e66d655dffe5024c8040083886ffae61d3a4cd1a"
+      "sha256": "add5be904f8575f0d8ac49f4c60e37a7cec676386e9c3dc4a1f8aece5df9da5e"
     },
     "playbooks/repair-and-resume.md": {
       "mode": "0o644",
@@ -288,13 +316,21 @@
       "mode": "0o644",
       "sha256": "57bd227e8f5b6b472c1610934a37c48961e709552a2f21582119d5d219d3a77e"
     },
+    "playbooks/timed-narrative.md": {
+      "mode": "0o644",
+      "sha256": "e32cabbf43605a62d458d3fc35981845bb49b92d75a40a3dd77b7d7f3bb497b8"
+    },
     "playbooks/worktree-retirement.md": {
       "mode": "0o644",
-      "sha256": "492e8768d04060683e498e3098412196570a8a682bd7c81e6348624ba20f3e5d"
+      "sha256": "62aa9a6fb5988318cef979d8b16b49c72ab341d09f85d9c3d1e5678ebbeac389"
+    },
+    "policies/CREATIVE_ROUTING.md": {
+      "mode": "0o644",
+      "sha256": "fb8ce06d38a995f9f939eeba349c84894f3126481f7d83881a944efed04795d7"
     },
     "policies/DELEGATION.md": {
       "mode": "0o644",
-      "sha256": "34f9558ba6ef0ac427a2e87c813016b954e62b00feaa972fdd4a9d59a37dedaf"
+      "sha256": "4f090a2aebd57e396d8c3eca70b770881f5ea105dc2dad58792b39c7d74ee9c8"
     },
     "policies/ENGINEERING.md": {
       "mode": "0o644",
@@ -302,23 +338,35 @@
     },
     "policies/ISSUE_LIFECYCLE.md": {
       "mode": "0o644",
-      "sha256": "d8d26265cf7118ea46fd0a3d241bec50131c56b3ddfad29dd6b8b6385a368775"
+      "sha256": "6132304e74903b97f883b7207f411152857dbd7283265dadf79ae834439a0f9a"
     },
     "policies/ISSUE_SELECTION.md": {
       "mode": "0o644",
-      "sha256": "75372a77e4b49088f9896d861cde8417e0e64b93b9d0340dcb2e637b401a4d5a"
+      "sha256": "0e6fae89cef8a6dc7269bb930f02f30845820e00280078048a71137ac9278da2"
     },
     "policies/MODEL_ROUTING.md": {
       "mode": "0o644",
-      "sha256": "8be9f7488acfcfef3e6eb063db1628c440e4e90ba4507ff4d65b2af554f1fda9"
+      "sha256": "39925398ca9fac5355433dfd9bbd0b61a0c1b2365b38f8da470e22c2de5bdfa0"
     },
     "policies/ROUTING_MATRIX.md": {
       "mode": "0o644",
-      "sha256": "6f575e5472da58041d11372a57d876b405946650ef89ff75a8c2876ef9f270b7"
+      "sha256": "16119951ed2855ef36f6409119456e4cdd044fd95c59a3f7bd36c3698f86478a"
+    },
+    "recovery.py": {
+      "mode": "0o644",
+      "sha256": "2c5eb3ca838deee2a48e5966fd2f736b384c076da6fd4a4138439f23d8b4db6f"
+    },
+    "reporting.py": {
+      "mode": "0o644",
+      "sha256": "6d109c41aa920410aed91748c8ed163cb9ef90f0e9a98d271985135483b58131"
     },
     "skills/agent-orchestration/SKILL.md": {
       "mode": "0o644",
       "sha256": "7ecda05308966aed9d7a63d913d1144f634dd631d86372dd2e994fe450ab39c9"
+    },
+    "skills/audience-and-voice/SKILL.md": {
+      "mode": "0o644",
+      "sha256": "1c0dc6d53efa63cc6285f0c8e73948596ecf8c1202cf210e9c5eb011ce6eb12e"
     },
     "skills/change-aware-verification/SKILL.md": {
       "mode": "0o644",
@@ -328,6 +376,10 @@
       "mode": "0o644",
       "sha256": "7a2a95a4c047fed578bcc92563856662a4493339959fb583bcb39a62070f63f5"
     },
+    "skills/evidence-review/SKILL.md": {
+      "mode": "0o644",
+      "sha256": "7c83d2b42e67966aa5639057375d95360884772fa20de01319bb25f233d32f3c"
+    },
     "skills/execution-intent-preservation/SKILL.md": {
       "mode": "0o644",
       "sha256": "04fab93132cd2264d25204ec4485b10710cb29fbe5e11cff1faacc3fd812129f"
@@ -335,6 +387,10 @@
     "skills/independent-engineering-review/SKILL.md": {
       "mode": "0o644",
       "sha256": "0959c15403756e3e9a934bc32c62dd238e4dbdaadacc891d78f272d6bf5b7d2b"
+    },
+    "skills/interaction-accessibility/SKILL.md": {
+      "mode": "0o644",
+      "sha256": "879a63aefc56c03511cf1876796a6312d73f54e094de41c14b3955803e5342a1"
     },
     "skills/observable-progress/SKILL.md": {
       "mode": "0o644",
@@ -352,9 +408,17 @@
       "mode": "0o644",
       "sha256": "075d1260ed26fa260afeb175a7fa24e518d2ea99fcac7c51c96a3d3b1241fd83"
     },
+    "skills/scenario-analysis/SKILL.md": {
+      "mode": "0o644",
+      "sha256": "d35fec452a6a7282e5e142c21300c73b079eeaf9a7c90ac126ee2580be296bfa"
+    },
     "skills/source-custody/SKILL.md": {
       "mode": "0o644",
       "sha256": "0d4a36175e3961e8daa8fce515555f093a61ee7e584844491c57af3cf9e5fbc2"
+    },
+    "skills/visual-critique/SKILL.md": {
+      "mode": "0o644",
+      "sha256": "021c0aaf97610566f32e878da783fb6425f7efab3b5de07a109cc3fd06cbebdc"
     },
     "smoke.py": {
       "mode": "0o755",
@@ -362,9 +426,11 @@
     },
     "watcher.py": {
       "mode": "0o644",
-      "sha256": "ff756aa731e304ebcf33073cb1633bf24e411632863911d7e0e6210fc26c2f87"
+      "sha256": "1517e9f5d52913635cfdf71357afd129eed46ddccf2c988382ce265577d2bdc8"
     }
   },
+  "modification_notice": "Modified by Vezryn Graph contributors for Graph Community v0.2.0 (2026).",
   "package": "graph-community",
+  "release_version": "0.2.0",
   "schema_version": 1
 }

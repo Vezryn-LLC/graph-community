@@ -1,4 +1,5 @@
 # Shared engine and platform contract
+<!-- Modified by Vezryn Graph contributors for Graph Community v0.2.0 (2026). -->
 
 ```text
 explicit enrollment + user-owned generic Markdown
@@ -39,6 +40,22 @@ operation-specific evidence. Windows reports manual startup without automatic
 startup integration. Native hooks remain unverified; source_update is false on
 **all** platforms in this candidate.
 
+Version 2 of the private run record stores the admission and wake evidence
+before launch, then the host PID and birth identity before sending the prompt.
+Only a proven pre-launch failure permits retry. Reconciliation commits wake
+receipts with the run result before publishing the read cache. An interrupted
+cache write can finish without repeating the admission. New source identities
+retain deferred scopes until their own reconciliation. Source activation tests
+use synthetic evidence and confer no trust in a deployed revision.
+
+Native tool attempts and returns use a call digest. A name-only return cannot
+identify a worker. Separate start and stop observations, exact claims and
+process lifetime checks narrow uncertainty. Failed reads and unknown exits
+stay out of fresh work. Reads rotate in groups of 32 scopes per queue.
+Retirement discovery advances by 20 issues per repository per scan. Comment
+or link truncation requires inspection. Even a closed draft or merged staged
+change leaves acceptance and worktree disposition with the original owner.
+
 The existing receipt version-1 fields and exact live-claim matching remain intact.
 Native Windows private reads use owner/DACL and file identity checks; POSIX mode
 bits are not Windows ACL proof. No optional writer or invented native identifier
@@ -46,13 +63,23 @@ is used to narrow ownership. The fallback can hold until actual matching lifecyc
 evidence or normal source reconciliation establishes safety.
 
 State, journals, receipts, enrollment, overrides and streamed logs are private
-operational data. They belong in runtime copies, never this pristine source
-artifact. The SHA256 manifest covers payload bytes and modes, without old Git
-objects, remotes, refs, identities or transcripts. It is a reproducibility check,
-not a digital signature, license, rights clearance or supported release.
+operational data. Keep them in the private profile outside the runtime.
+Use a separate, authorized work area for worker source. The SHA256 manifest
+covers payload bytes and modes. It excludes old Git objects, remotes, refs,
+identities and transcripts. A local match alone cannot authenticate a release
+or establish rights to redistribute it.
 
-Source activation has no Community origin or implementation here. Local native
-process/runtime records remain separate from Git provenance, and history-free
-snapshots report revision unknown. They cannot automatically clear source-gated
-blocked work. Future reviewed release origins, signed provenance, migration and
-real per-platform workflows require separate qualification.
+The private watcher receipt binds launch-time source, effective guidance,
+runtime bytes and process lifetime to a local profile. A clean Git revision or
+archive manifest can identify a manually reviewed installation. Native
+execution requires a [pinned Git checkout](QUICKSTART.md#prepare-for-native-work)
+with trusted project hooks. Changed identity queues bounded dependency
+reconciliation. It never clears a gate,
+trusts an update origin or authenticates a release. The watcher rechecks
+identity before launching the coordinator. Unknown runtime evidence holds
+new admissions while existing custody remains intact.
+
+The local [report](QUICKSTART.md#inspect-local-activity) reads bounded
+observations written with the existing recovery state. It has no separate
+event collector or network writer. Worker counters describe run-level hook
+events. Issue decisions remain distinct from launches, closes and merges.

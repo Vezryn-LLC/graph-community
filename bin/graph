@@ -1,4 +1,5 @@
 #!/usr/bin/env bash
+# Modified by Vezryn Graph contributors for Graph Community v0.2.0 (2026).
 # Simple user-level control. Stop is graceful and never kills active Codex.
 set -euo pipefail
 
@@ -9,10 +10,14 @@ STATE="${VEZRYN_GRAPH_STATE:-$HOME/.local/state/graph-community}"
 STOP="$STATE/stop-request"
 
 usage() {
-  echo 'Usage: graph {install|uninstall|start|stop|status|logs|repo|doctor|queue|library|capabilities|version|check-update|apply-update}'
+  echo 'Usage: graph {install|uninstall|start|stop|status|logs|repo|inference|doctor|queue|report|library|capabilities|version|check-update|apply-update}'
   echo 'stop: cease new dispatch; let any in-flight coordinator finish'
-  echo 'doctor/queue: --json; library: --explain; repo: add|revoke|list|check [OWNER/NAME] [--json]'
-  echo 'version/check-update/apply-update: --json; status: --details or --json'
+  echo 'inference: list|status|use NAME [--json]'
+  echo 'inference adopt NAME --previous-config FILE [--work-root DIR] [--previous-journal FILE] [--json] for a reconciled, drained Linux v1 native profile'
+  echo 'Native use, adopt, inference status and host dispatch readiness can contact the service.'
+  echo 'report [--issue OWNER/REPO#N] [--json] reads local admission and delivery history.'
+  echo 'doctor/queue: --json; library: --explain|--core|--read POLICY[#topic]|--packet ISSUE_URL DELIVERY PLAYBOOK [SKILL ...]; repo: add|bind|revoke|list|check [OWNER/NAME] [--json]'
+  echo 'version/check-update/apply-update: --json; status: --details, --json or --issue OWNER/REPO#N; queue: --dispatch-only'
 }
 active() { systemctl --user is-active --quiet "$UNIT"; }
 
@@ -40,6 +45,11 @@ CONFIG = Path(os.path.abspath(Path(os.environ.get('VEZRYN_GRAPH_CONFIG', HOME / 
 STATE = Path(os.path.abspath(Path(os.environ.get('VEZRYN_GRAPH_STATE', HOME / '.local/state/graph-community')).expanduser()))
 PROFILE = {'VEZRYN_GRAPH_CONFIG': str(CONFIG), 'VEZRYN_GRAPH_STATE': str(STATE),
            'VEZRYN_GRAPH_LIBRARY': os.path.abspath(Path(os.environ.get('VEZRYN_GRAPH_LIBRARY', CONFIG.parent / 'library')).expanduser())}
+PROFILE_KEYS = set(PROFILE)
+if 'CODEX_HOME' in os.environ:
+    if not Path(os.environ['CODEX_HOME']).is_absolute():
+        raise SystemExit('Use the same absolute CODEX_HOME for installation and controls')
+    PROFILE['CODEX_HOME'] = os.environ['CODEX_HOME']
 STOP = STATE / 'stop-request'
 
 
@@ -92,8 +102,8 @@ def installed_profile(value):
         if key in environment:
             raise RuntimeError('Refusing duplicate unit environment')
         environment[key] = entry
-    if set(environment) == {'PATH', *PROFILE}:
-        profile = {key: environment[key] for key in PROFILE}
+    if set(environment) in ({'PATH', *PROFILE_KEYS}, {'PATH', 'CODEX_HOME', *PROFILE_KEYS}):
+        profile = {key: value for key, value in environment.items() if key != 'PATH'}
         if text == unit_text(environment['PATH'], profile):
             return profile
     # Only exact source-owned PATH-only predecessors can be rebound, while idle.
@@ -207,7 +217,7 @@ def main():
             if profile is None:
                 raise RuntimeError('Legacy service has no bound profile; verify its original state and drain it, then reinstall while idle to bind the selected profile')
             if profile != PROFILE:
-                raise RuntimeError('Selected profile differs from the installed service; use the same VEZRYN_GRAPH_CONFIG, VEZRYN_GRAPH_STATE and VEZRYN_GRAPH_LIBRARY, or drain the installed profile and reinstall while idle')
+                raise RuntimeError('Selected profile differs from the installed service; use the same VEZRYN_GRAPH_CONFIG, VEZRYN_GRAPH_STATE, VEZRYN_GRAPH_LIBRARY and optional CODEX_HOME, or drain the installed profile and reinstall while idle')
             if status.get('NeedDaemonReload') != 'no':
                 raise RuntimeError('Loaded service identity is unverified; reconcile/reload the owned unit before control')
         directories(STATE)
@@ -295,7 +305,7 @@ except (RuntimeError, OSError, ValueError, subprocess.TimeoutExpired) as error:
 PY
     ;;
   status)
-    if [ "$#" -eq 2 ] && [ "$2" = "--json" ]; then
+    if { [ "$#" -eq 2 ] && [ "$2" = "--json" ]; } || { [ "$#" -eq 3 ] && [ "$2" = "--issue" ]; }; then
       exec /usr/bin/python3 -B "$ROOT/watcher.py" "$@"
     fi
     [ "$#" -eq 1 ] || { [ "$#" -eq 2 ] && [ "$2" = "--details" ]; } || { usage >&2; exit 2; }
@@ -320,7 +330,7 @@ PY
   logs)
     exec journalctl --user -u "$UNIT" --no-pager -n 40 -f
     ;;
-  doctor|queue|library)
+  inference|doctor|queue|report|library)
     exec /usr/bin/python3 -B "$ROOT/watcher.py" "$@"
     ;;
   repo)

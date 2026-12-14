@@ -1,10 +1,11 @@
 # Enrollment and issue readiness
+<!-- Modified by Vezryn Graph contributors for Graph Community v0.2.0 (2026). -->
 
 Enrollment, eligibility and permission answer different questions. Keeping them separate makes it easier to understand an idle coordinator.
 
 | Question | Source of truth |
 | --- | --- |
-| Which repositories does this watcher discover? | The local enrolled repository list for its selected profile |
+| Which repositories does this watcher discover? | Configured repositories with verified current identities in the selected profile |
 | May a new issue be considered? | An open issue with `status:ready`, plus current dependencies, ownership, PRs and scope |
 | What may the agent actually do? | The operator's authority, authenticated tools, repository rules and standing instructions |
 | What was delivered? | Actual issue/PR outcomes and validation or operational evidence |
@@ -12,6 +13,14 @@ Enrollment, eligibility and permission answer different questions. Keeping them 
 ## Choose a repository deliberately
 
 Follow the [Quickstart's enrollment and foreground trial](https://github.com/Vezryn-LLC/graph-community/blob/main/QUICKSTART.md#one-real-issue-only-after-native-hostaccount-authorization). Inspect the list using the same profile that the installed runner uses. A different shell environment can select a different configuration; platform defaults and overrides are documented in [PLATFORMS.md](https://github.com/Vezryn-LLC/graph-community/blob/main/PLATFORMS.md).
+
+In v0.2.0, `repo list` shows configured names, including held entries.
+From the runtime root, run `python3 -B watcher.py queue --json` with your authenticated GitHub CLI.
+Only `verified` identities allow discovery. Check the current owner and repository
+independently before using `repo bind` for an `unbound` legacy name. For a
+`renamed`, `rebound` or `unavailable` identity, follow the instructions for that state. The
+[upgrade steps](https://github.com/Vezryn-LLC/graph-community/blob/main/QUICKSTART.md#verify-an-enrollment-or-upgrade-an-older-profile)
+cover each case, older readers and outstanding work.
 
 Enrollment limits discovery. It neither creates GitHub credentials nor grants repository access, model entitlement or permission for a production action. Removing a repository from discovery is not authority to terminate its surviving worker.
 

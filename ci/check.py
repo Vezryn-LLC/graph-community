@@ -1,3 +1,4 @@
+# Modified by Vezryn Graph contributors for Graph Community v0.2.0 (2026).
 """Accounts-free payload/import/native-primitive check; no service or network."""
 import hashlib
 import json
@@ -30,6 +31,7 @@ PAYLOAD_FILES = frozenset({
     'RELEASE-NOTES-v0.1.0.md',
     'RELEASE-NOTES-v0.1.1.md',
     'RELEASE-NOTES-v0.1.2.md',
+    'RELEASE-NOTES-v0.2.0.md',
     'SECURITY.md',
     'SMOKE-MATRIX.md',
     'bin/graph',
@@ -39,9 +41,11 @@ PAYLOAD_FILES = frozenset({
     'ci/test_update.py',
     'ci/smoke.yml.example',
     'ci/test_library.py',
+    'ci/test_inference.py',
     'ci/test_doctor.py',
     'ci/test_queue.py',
     'ci/test_recovery.py',
+    'ci/test_custody.py',
     'ci/test_entrypoints.py',
     'ci/test_repo_check.py',
     'ci/test_status.py',
@@ -50,6 +54,7 @@ PAYLOAD_FILES = frozenset({
     'ci/test_linux_profile.py',
     'docs/GUIDANCE-REVIEW.md',
     'docs/LIBRARY.md',
+    'docs/INFERENCE.md',
     'docs/wiki/Community-and-Upkeep.md',
     'docs/wiki/Enrollment-and-Readiness.md',
     'docs/wiki/First-Workflow.md',
@@ -66,11 +71,13 @@ PAYLOAD_FILES = frozenset({
     'graph_update.py',
     'graph_windows.py',
     'graph_windows_native.py',
+    'inference.py',
     'library.py',
     'playbooks/architecture-decision.md',
     'playbooks/autonomous-issue-to-pr.md',
     'playbooks/benchmark-and-optimize.md',
     'playbooks/context-handoff.md',
+    'playbooks/design-and-prototype.md',
     'playbooks/diagnose-and-repair.md',
     'playbooks/document-and-verify.md',
     'playbooks/implement-and-deliver.md',
@@ -82,13 +89,16 @@ PAYLOAD_FILES = frozenset({
     'playbooks/maintain-and-refactor.md',
     'playbooks/orchestrate-work.md',
     'playbooks/pause-and-recover.md',
+    'playbooks/plan-large-delivery.md',
     'playbooks/pr-maintenance.md',
     'playbooks/prepare-draft-pr.md',
     'playbooks/rapid-prototype.md',
     'playbooks/release-and-disposition.md',
     'playbooks/repair-and-resume.md',
     'playbooks/smoke-test.md',
+    'playbooks/timed-narrative.md',
     'playbooks/worktree-retirement.md',
+    'policies/CREATIVE_ROUTING.md',
     'policies/DELEGATION.md',
     'policies/ENGINEERING.md',
     'policies/ISSUE_LIFECYCLE.md',
@@ -96,18 +106,26 @@ PAYLOAD_FILES = frozenset({
     'policies/MODEL_ROUTING.md',
     'policies/ROUTING_MATRIX.md',
     'skills/agent-orchestration/SKILL.md',
+    'skills/audience-and-voice/SKILL.md',
     'skills/change-aware-verification/SKILL.md',
     'skills/context-continuity/SKILL.md',
+    'skills/evidence-review/SKILL.md',
     'skills/execution-intent-preservation/SKILL.md',
     'skills/independent-engineering-review/SKILL.md',
+    'skills/interaction-accessibility/SKILL.md',
     'skills/observable-progress/SKILL.md',
     'skills/outcome-driven-engineering/SKILL.md',
     'skills/prototype-first/SKILL.md',
     'skills/repair-and-resume/SKILL.md',
+    'skills/scenario-analysis/SKILL.md',
     'skills/source-custody/SKILL.md',
+    'skills/visual-critique/SKILL.md',
     'smoke.py',
+    'reporting.py',
+    'recovery.py',
     'watcher.py',
 })
+RELEASE_VERSION = '0.2.0'
 PUBLIC_ROOT = '4c3bb369b5c7cff7f9b45c56c8d373294a87aa67'
 
 
@@ -161,7 +179,7 @@ def check_links(root, names):
     return count
 
 
-def check_payload(root):
+def check_payload(root, *, admitted_sandbox=False):
     """Validate the reviewed source payload and return its exact file bytes."""
     manifest_path = root / 'MANIFEST.json'
     assert not manifest_path.is_symlink() and manifest_path.is_file(), 'Invalid manifest file'
@@ -169,6 +187,8 @@ def check_payload(root):
     manifest = json.loads(manifest_bytes)
     contents = {'MANIFEST.json': manifest_bytes}
     check_content('MANIFEST.json', manifest_bytes)
+    assert (isinstance(manifest, dict) and manifest.get('package') == 'graph-community'
+            and manifest.get('release_version') == RELEASE_VERSION), 'Unexpected package identity'
     assert set(manifest['files']) == PAYLOAD_FILES, sorted(set(manifest['files']) ^ PAYLOAD_FILES)
     expected = PAYLOAD_FILES | {'MANIFEST.json'}
     # Only the checkout's own Git entry is excluded from source payload traversal.
@@ -180,6 +200,13 @@ def check_payload(root):
             continue
         assert not path.is_symlink(), str(relative)
         if path.is_dir():
+            # These are client-projected mounts inside an already admitted
+            # Linux session. Never relax host or archive inventory checks.
+            if (admitted_sandbox and sys.platform.startswith('linux')
+                    and relative.as_posix() in ('.agents', '.aws')):
+                assert os.path.ismount(path) and os.statvfs(path).f_flag & os.ST_RDONLY, str(relative)
+                assert not any(path.iterdir()), str(relative)
+                continue
             assert relative.as_posix() in directories, str(relative)
         else:
             assert stat.S_ISREG(path.stat().st_mode), str(relative)
@@ -218,7 +245,8 @@ def main():
                      ['graph_update.py', 'version', '--json'], ['smoke.py'],
                      ['-m', 'unittest', 'discover', '-s', 'ci', '-p', 'test_*.py', '-v']):
             subprocess.run([sys.executable, '-B', *args], cwd=ROOT, env=env, check=True, timeout=30)
-    print(json.dumps({'local_check': 'PASS', 'os': platform.platform(), 'arch': platform.machine(),
+    print(json.dumps({'local_check': 'PASS', 'release_version': RELEASE_VERSION,
+                      'os': platform.platform(), 'arch': platform.machine(),
                       'python': platform.python_version(), 'files': len(expected),
                       'manifest_sha256': hashlib.sha256((ROOT / 'MANIFEST.json').read_bytes()).hexdigest(),
                       'local_document_links': links, 'git_history': history,

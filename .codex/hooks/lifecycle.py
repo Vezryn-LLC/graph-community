@@ -1,16 +1,19 @@
 #!/usr/bin/env python3
+# Modified by Vezryn Graph contributors for Graph Community v0.2.0 (2026).
 """Advisory Graph hooks: inject guidance and record native agent lifecycle facts."""
+import hashlib
 import json
 import os
 import re
-import subprocess
 import sys
 from datetime import datetime, timezone
 from pathlib import Path
 
+# Runtime commands must leave the reviewed payload unchanged.
+sys.dont_write_bytecode = True
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT))
-from library import instructions, resolve
+from library import document, resolve
 from graph_platform import paths, private_directory, check_private, platform_name, file_target, native_journal
 
 
@@ -55,39 +58,37 @@ def context(kind, message):
     }}))
 
 
-def unpack_response(response):
-    """Accept the v1 agent_id or v2 task_name when Codex supplies one."""
-    if isinstance(response, dict):
-        for k in ("agent_id", "task_name"):
-            if isinstance(response.get(k), str) and response[k]:
-                return response[k]
-        for k in ("content", "output", "result", "text"):
-            if k in response:
-                found = unpack_response(response[k])
-                if found:
-                    return found
-    elif isinstance(response, list):
-        for item in response[:6]:
-            found = unpack_response(item)
-            if found:
-                return found
-    elif isinstance(response, str):
+def returned_id(response, depth=0):
+    """A name-only or prose response does not establish native identity."""
+    if depth > 6:
+        return ''
+    if isinstance(response, str):
         try:
-            decoded = json.loads(response)
-            if decoded != response:
-                return unpack_response(decoded)
-        except ValueError:
-            pass
-        match = re.search(r'"(?:agent_id|task_name)"\s*:\s*"([^"]+)"', response)
-        if match:
-            return match.group(1)
-    return ""
+            return returned_id(json.loads(response), depth + 1)
+        except (ValueError, RecursionError):
+            return ''
+    if isinstance(response, dict):
+        if isinstance(response.get('agent_id'), str) and response['agent_id']:
+            return response['agent_id']
+        response = [response.get(k) for k in ('content', 'output', 'result', 'text')]
+    if isinstance(response, list):
+        ids = {returned_id(value, depth + 1) for value in response[:8]} - {''}
+        if len(ids) == 1:
+            return ids.pop()
+    return ''
 
 
 def assignment(event):
-    if not str(event.get("tool_name", "")).endswith("spawn_agent"):
+    # Keep the handler as selective as both native hook matchers.
+    if event.get("tool_name") not in ("spawn_agent", "Agent", "collaborationspawn_agent",
+                                      "collaboration.spawn_agent"):
         return
     args = event.get("tool_input", {})
+    if isinstance(args, str):
+        try:
+            args = json.loads(args)
+        except ValueError:
+            args = {}
     if not isinstance(args, dict):
         args = {}
     parts = [args.get("message", "")]
@@ -95,10 +96,13 @@ def assignment(event):
         parts.extend(x.get("text", "") for x in args["items"] if isinstance(x, dict))
     prompt = "\n".join(x for x in parts if isinstance(x, str))
     urls = list(dict.fromkeys(m.group(0) for m in GITHUB_LINK.finditer(prompt)))
+    call = event.get("tool_use_id")
+    attempted = event.get("hook_event_name") == "PreToolUse"
     result = {
+        "call_digest": hashlib.sha256(call.encode()).hexdigest() if isinstance(call, str) and call else "",
         "session_id": event.get("session_id", ""),
         "turn_id": event.get("turn_id", ""),
-        "agent_id": unpack_response(event.get("tool_response")),
+        "agent_id": "" if attempted else returned_id(event.get("tool_response")),
         "name": args.get("task_name", "") if isinstance(args.get("task_name"), str) else "",
         "model": args.get("model", "") if isinstance(args.get("model"), str) else "",
         "effort": args.get("reasoning_effort", "") if isinstance(args.get("reasoning_effort"), str) else "",
@@ -106,10 +110,7 @@ def assignment(event):
         "issues": [u for u in urls if "/issues/" in u],
         "prs": [u for u in urls if "/pull/" in u],
     }
-    if result["agent_id"] or result["name"]:
-        record("spawned", result)
-        # No optional private attribution writer is bundled. The generic
-        # recovery journal and exact-claim receipt reader remain independent.
+    record("spawn_attempted" if attempted else "spawned", result)
 
 
 def main():
@@ -121,37 +122,34 @@ def main():
         event = {}
     kind = event.get("hook_event_name")
     if kind == "SessionStart":
+        record("session_started", {"session_id": event.get("session_id")})
         context(kind,
-            "For a Graph coordinator session, read AGENTS.md and the required "
-            "effective coordinator policies, qualify enrolled ready issues and "
-            "delegate original tasks with selected literal guidance. If this is "
-            "an explicitly assigned worker session, honor that assignment and "
-            "delivery role instead; do not start another backlog campaign. "
-            "Creative routing applies only to creative objectives. Native/global "
-            "standing instructions remain independently applicable.\n\n"
-            + instructions(ROOT, override_root())
-        )
+            "Recover the original task, claim, owner, exact source and delivery mode. "
+            "Check actual remote effects before any retry. Assigned workers follow their "
+            "packet and never start a backlog. Coordinators read AGENTS.md and run "
+            "python3 watcher.py library --core after startup or context loss. Use "
+            "library --read POLICY#topic and library --packet for selected guidance. "
+            "Only read effective paths from library. Never restore a disabled original. "
+            "Native and project instructions still apply.")
     elif kind == "SubagentStart":
         record("subagent_started", {k: event.get(k) for k in
-            ("session_id", "turn_id", "agent_id", "agent_type", "model", "cwd")})
-        path = resolve(ROOT, override_root()).get("policies/ENGINEERING.md")
-        principles = ("Effective Graph engineering guidance (" + str(path) + "):\n"
-                      + path.read_text(encoding="utf-8")) if path else (
-            "Graph library ENGINEERING.md is disabled or unavailable; no bundled "
-            "fallback was loaded.")
+            ("session_id", "turn_id", "agent_id", "agent_type", "model")})
+        try:
+            principles = document(resolve(ROOT, override_root()), "policies/ENGINEERING.md")
+        except (OSError, ValueError, RuntimeError):
+            principles = "ENGINEERING is disabled or unavailable. Resolve with the coordinator."
+        if len(principles.encode("utf-8")) > 1100:
+            principles = "See the complete effective ENGINEERING in the assignment packet."
         context(kind,
-            "Graph Community worker: honor the original GitHub task and coordinator's "
-            "selected playbook/skills. Verify actual behavior. Independent LLM review "
-            "is conditional, not automatic. Do not start a coordinator backlog "
-            "campaign or load unselected creative skills. Native/global AGENTS.md "
-            "and higher-priority standing instructions still apply independently; "
-            "a Graph .disabled marker cannot erase them. Use effective library "
-            "sources for any further guidance selection.\n\n" + principles)
+            "Use the original issue, selected guidance and agreed publication limit. "
+            "If the packet is missing or conflicts, ask the coordinator. Do not select "
+            "other work. Native and project instructions still apply. Never restore "
+            "disabled guidance.\n\n" + principles)
     elif kind == "SubagentStop":
         record("subagent_stopped", {k: event.get(k) for k in
             ("session_id", "turn_id", "agent_id", "agent_type")})
         print("{}")
-    elif kind == "PostToolUse":
+    elif kind in ("PreToolUse", "PostToolUse"):
         diagnostic = assignment(event)
         if diagnostic:
             context(kind, diagnostic)

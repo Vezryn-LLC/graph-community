@@ -1,8 +1,9 @@
 # Select by the original task
+<!-- Modified by Vezryn Graph contributors for Graph Community v0.2.0 (2026). -->
 
 Read the complete issue, comments, related PRs and current dependencies first.
 Labels can be wrong: the requested operation and observable result determine the
-route. Use one primary available playbook and only 1–3 useful available skills.
+route. Select one available playbook and only skills that change the work.
 Read the effective inventory before following recommendations; missing or disabled
 guidance cannot be silently restored from bundled defaults.
 
@@ -35,7 +36,26 @@ record with a public-safe withheld field under [ISSUE_LIFECYCLE.md](ISSUE_LIFECY
 Pass the original issue and literal selected guidance under
 [DELEGATION.md](DELEGATION.md).
 
-The default library covers engineering. Product-specific creative direction,
-design profiles and experimental multi-increment planning are not shipped. Use
-authorized repository guidance or local overrides for those objectives; absence
-does not authorize importing private company material or inventing product scope.
+For an authorized objective with multiple independently useful outcomes
+read `plan-large-delivery` and `ISSUE_LIFECYCLE#parent-delivery`. A large
+diff alone stays with one worker. For a visible design or content outcome
+read `CREATIVE_ROUTING`. For a specialized investigation read
+`ROUTING_MATRIX#specialist-methods`. Keep pinned profiles unchanged.
+
+<!-- graph-on-demand -->
+
+## Specialist methods
+
+Identify the decision, evidence source and responsible expert. Choose
+`investigate-and-recommend` with `evidence-review` to test an empirical
+claim, `benchmark-and-optimize` to measure a workload or
+`architecture-decision` to compare engineering alternatives. For a product
+or financial assumption use `scenario-analysis` with sourced inputs.
+Use `document-and-verify` for a technical explanation and verify a
+representative reader action. Distinguish estimates from measurement,
+public evidence from private observations and regulated decisions from
+preparation. Do not assume professional authority or spend money.
+
+For a specialist contribution, choose a concrete question and return
+boundary. The primary owner keeps the issue and reconciles findings.
+No standing reviewer or extra delegation is required.

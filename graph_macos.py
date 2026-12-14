@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+# Modified by Vezryn Graph contributors for Graph Community v0.2.0 (2026).
 """Experimental per-user launchd CLI for the shared watcher. No forced stops."""
 from __future__ import annotations
 
@@ -15,7 +16,10 @@ import sys
 import tempfile
 import tomllib
 
+# Runtime commands must leave the reviewed payload unchanged.
+sys.dont_write_bytecode = True
 import graph_platform as platform
+import library
 
 ROOT = Path(__file__).resolve().parent
 CONFIG, STATE = (path.absolute() for path in platform.paths())
@@ -386,15 +390,21 @@ def uninstall():
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     sub = parser.add_subparsers(dest='command', required=True)
-    for name in ('install', 'start', 'stop', 'logs', 'uninstall', 'capabilities', 'version', 'check-update', 'apply-update', 'doctor', 'queue', 'library', '_run-agent'):
+    for name in ('install', 'start', 'stop', 'logs', 'uninstall', 'capabilities', 'version', 'check-update', 'apply-update', 'doctor', 'queue', 'report', 'library', '_run-agent'):
         command_parser = sub.add_parser(name)
         if name in ('version', 'check-update', 'apply-update', 'doctor', 'queue'):
             command_parser.add_argument('--json', action='store_true')
         if name == 'library':
-            command_parser.add_argument('--explain', action='store_true')
-    sub.add_parser('status').add_argument('--json', action='store_true')
+            library.add_options(command_parser)
+    sub.choices['report'].add_argument('--issue')
+    sub.choices['report'].add_argument('--json', action='store_true')
+    status_args = sub.add_parser('status').add_mutually_exclusive_group()
+    status_args.add_argument('--json', action='store_true')
+    status_args.add_argument('--issue')
+    sub.choices['queue'].add_argument('--dispatch-only', action='store_true')
     repo = sub.add_parser('repo')
     repo.add_argument('args', nargs=argparse.REMAINDER)
+    sub.add_parser('inference').add_argument('args', nargs=argparse.REMAINDER)
     args = parser.parse_args()
     try:
         if args.command == 'capabilities':
@@ -402,9 +412,16 @@ def main():
             return 0
         if platform.platform_name() != 'macos':
             raise RuntimeError('This experimental runner requires macOS; use bin/graph on Linux')
-        if args.command in ('version', 'check-update', 'apply-update', 'repo', 'doctor', 'queue', 'library'):
+        if args.command in ('library', 'report'):
+            return subprocess.call([sys.executable, '-B', str(ROOT / 'watcher.py'), *sys.argv[1:]])
+        if args.command == 'queue' and args.dispatch_only:
+            return subprocess.call([sys.executable, '-B', str(ROOT / 'watcher.py'), 'queue',
+                                    '--dispatch-only', *(['--json'] if args.json else [])])
+        if args.command == 'status' and args.issue is not None:
+            return subprocess.call([sys.executable, '-B', str(ROOT / 'watcher.py'), 'status', '--issue', args.issue])
+        if args.command in ('version', 'check-update', 'apply-update', 'repo', 'inference', 'doctor', 'queue'):
             file = 'graph_update.py' if args.command in ('version', 'check-update', 'apply-update') else 'watcher.py'
-            extra = args.args if args.command == 'repo' else ['--explain'] if getattr(args, 'explain', False) else ['--json'] if getattr(args, 'json', False) else []
+            extra = args.args if args.command in ('repo', 'inference') else ['--json'] if getattr(args, 'json', False) else []
             return subprocess.call([sys.executable, '-B', str(ROOT / file), args.command, *extra])
         if args.command == 'status':
             value = status()

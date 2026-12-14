@@ -1,4 +1,21 @@
 # Claims, delivery and recovery
+<!-- Modified by Vezryn Graph contributors for Graph Community v0.2.0 (2026). -->
+
+Before assigning read `claims`, then `acceptance` for the requested delivery
+mode. Use one Pacific timestamped claim, one owner and separate progress
+comments. Keep public and unknown-visibility custody details private.
+Keep the lifecycle marker first and identify the author role beneath it.
+Always inspect uncertain writes before retrying.
+
+Use `blocked-work` for dependencies, `parent-delivery` for increments,
+`activation-recovery` for installation gates, `consumed-interfaces` for
+changed contracts and `task-source-closeout` for handoffs. Never equate a
+claim, service restart or merge with acceptance. Verify the original
+outcome and actual ownership before changing state.
+
+<!-- graph-on-demand -->
+
+## Claims
 
 Before dispatch, verify eligibility and actual clean repository/HEAD/branch/path.
 Use a distinct worktree and branch per independent assignment; never overwrite
@@ -11,7 +28,7 @@ claim is incomplete: finalize that same claim before dispatch, without a duplica
 Pass the original issue URL and complete requirements/comments or native access,
 plus literal selected guidance to the worker.
 
-## Readable future claims
+### Readable future claims
 
 Lead with the assignment summary, truthful stage, repository, actual strategy
 (playbook and selected/inherited native model/effort) and useful guidance. Keep
@@ -41,6 +58,8 @@ values, coordinator/worker ownership, HEAD and dependent users. A public example
 ```markdown
 Graph claimed — 2026-11-11 03:00:00 PST (-0800)
 
+Origin: Graph coordinator
+
 **Assignment:** Deliver the original bounded issue.
 
 **Stage:** Assigned · worker launch pending
@@ -56,6 +75,10 @@ Worker: issue-123-worker (assigned, launch pending)
 Branch: work/issue-123
 
 Worktree: withheld (private local custody)
+
+Source: linked worktree, disposable after verified integration and exit
+
+Delivery: staged, candidate branch with an outstanding acceptance test
 
 <details>
 <summary>Execution details</summary>
@@ -88,39 +111,120 @@ record one bounded private diagnostic. Do not retry by exposing private custody,
 import a private integration or invent a receipt. Native reconciliation remains
 responsible for verified ownership; this limit adds no new dispatch permission.
 
-## Delivery, blockers and recovery
+## Acceptance
 
-Workers validate, commit, push and open/update the ordinary PR under repository
-conventions. Link complete delivery with `Closes #N`. Incomplete work retains its
-remaining acceptance. Finished unmerged work becomes `status:awaiting-merge`.
-Required CI/protections still apply; merge when authorized and accepted. On actual
-delivery close the issue and clear active/reason labels. Preserve pending source.
+Choose a delivery mode before allocation. Record `Source:` and `Delivery:`
+in the claim and handoff with the actual mode first, approved base and
+remaining gate. Read the matching `DELEGATION` topic. Inspect live head
+and base repositories, refs and revisions, draft state, closing links,
+review, required checks, changed scope and requested endpoint on every
+return. Reuse valid evidence and repeat invalidated checks. Preserve
+conflicting claims or markers for investigation.
 
-For genuine blockers, remove conflicting lifecycle labels, add `status:blocked`,
-and leave one `Graph blocker —` note with `Owner:`, `Current blocker:`,
-`Next action:`, `Clears when:` and `Auto-resume:` fields. State exact authority or
-capability gaps. Reassess on meaningful evidence; don't repeat unchanged notes.
-Verify all current dependencies and source gates before restoring ready or
-resuming the original assignment. Preserve exact custody and one accountable
-owner; do not create competing work. Inspect uncertain writes before retrying.
+- `at-merge` permits a closing keyword only for full delivery on the
+  default branch. Verify the resulting tree and closure. Use a reference
+  on a non-default target and close manually after actual acceptance.
+- `draft-only` ends with a verified draft. Never promote, merge or
+  auto-close. Name the owner of any further decision and retain source.
+- `staged` keeps the issue open until the specified acceptance evidence
+  exists. Record the remaining gate and owner even after integration.
+- `evidence-only` requires actual reproducible findings. Close only if
+  those findings deliver the requested outcome.
+- `contribution` returns work to the primary owner without a new claim.
 
-Watcher exit codes and receipts are diagnostics, never task completion. After an
-interruption inspect the existing native session, current GitHub claims/PRs and
-preserved source before replay. Native start/stop hook events supply ownership
-facts. An unmatched start, lost/truncated history or ambiguous ownership holds
-dispatch conservatively; complete stop evidence can clear it. Resume/reconcile
-the original owner rather than invent a new claim. The optional exact worker-link
-receipt reader is an optimization, not required for desktop-free correctness.
+While waiting for merge, remove in-progress and apply
+`status:awaiting-merge` with the PR link. A closed or abandoned PR needs
+explicit requalification or a blocker. Clear lifecycle and reason labels
+on accepted completion and link the outcome. Publication, deployment and
+protected operations require their own authority.
 
-Before worker exit leave one `Graph retirement pending` comment with PR/outcome,
-repository/branch, source disposition, dependent users, resumption and next trigger.
-For public/unknown visibility retain the literal withheld worktree field and
-shareable worker alias; update the same restricted local record with exact paths,
-actual final HEAD, native owner/process-exit and all source-retention facts. For
-verified private repositories retain exact source/owner values in the handoff.
-The coordinator owns cleanup only after confirmed exit, accepted merge, clean
-integrated source and no dependents. Use both public and private records for
-public-safe handoffs; missing private evidence always preserves source.
-Never remove an in-use, dirty, paused, unmerged or uncertain checkout. Verify
-postconditions and update the same handoff to `Graph retirement complete`.
-Branch deletion or issue closure alone is not evidence of safe disposal.
+When documenting verified completion on an issue with an existing claim,
+put the following fields in the same acceptance comment. Link the latest
+immutable claim and give the checked outcome, revision and permitted proof.
+Keep sensitive evidence private. Never post an acceptance marker for a
+draft, pending stage or unverified result.
+
+```text
+Graph acceptance verified
+Origin: Graph coordinator
+Claim: full URL of the current claim comment
+Evidence: verified outcome and safe evidence reference
+```
+
+The local report can recognize this statement after completed closure.
+An incomplete read or absent record leaves acceptance unknown. These
+reporting fields carry no permission to close or retire source.
+
+## Blocked work
+
+For a real unmet gate remove ready, in-progress and awaiting-merge.
+Apply `status:blocked`. Use `blocked:dependency` for a current dependency
+or `blocked:needs-user` for a necessary user action when those labels
+exist. Clear any stale reason. Give one actionable comment.
+
+```text
+Graph blocker — Pacific timestamp
+Origin: Graph coordinator
+Owner: responsible role
+Current blocker: original remaining condition and evidence
+Next action: concrete action by that owner
+Clears when: exact verification
+Auto-resume: meaningful event to recheck
+Blocked by https://github.com/owner/repository/issues/123
+```
+
+Include only current links. Verify the live parent, every prerequisite,
+any hold, active owner and acceptance. Explain each retired edge, preserve
+history and update the current dependency declaration and native links.
+Once all next-step gates clear, comment with evidence, remove blocked
+and both reason labels, then resume the verified original assignment or
+restore `status:ready` for normal selection. Read back the resulting state.
+Do not repeat an unchanged blocker.
+
+## Parent delivery
+
+Use one parent delivery note with timestamped decisions, child and PR
+links, integration revisions, corrections, acceptance evidence, remaining
+risk and next action. Preserve the original objective. Planning alone
+needs no implementation claim. Track real active dependencies using the
+body declaration and native links. Keep blocked parents out of dispatch.
+Verify each child as actually ready, owned or blocked with a next step.
+After closure reassess every current dependency, test the integrated path
+and continue through the next authorized increment. If selection is
+interrupted, recover the live plan and writes before creating anything.
+
+## Activation recovery
+
+Reconsider the existing blocker when evidence changes, including held
+work. Verify installed and actually running revisions, effective guidance,
+local changes, service/process identity and the required cross-repository
+result. A remote change, restart or source-only check cannot demonstrate
+operational success. Respect drains and holds. If runtime proof is absent,
+state the verified source limit and who can supply the next observation.
+Preserve the original claim, pending workers and checkpoint. Record
+new evidence separately. Never change deployments to manufacture proof.
+
+## Consumed interfaces
+
+Identify actual consumers and the exact supported versions from source.
+For changed contracts run the producer against the consumer's request or
+parser. Record both revisions, command, observed result and coverage
+limits. Distinguish simulated from live evidence. Avoid claiming
+compatibility from unrelated enrollment. On mismatch coordinate a staged
+migration that preserves working clients until verified replacement.
+
+## Task source closeout
+
+Verify a single `Graph retirement pending` handoff from the worker on
+the original issue. Match the claim, actual source, dependent users and
+delivery terms. Inspect outstanding obligations fairly, revisiting late
+merges and interruptions without starving other owners. Unknown facts or
+contradictory markers preserve the affected source.
+
+After confirmed native and process exit follow the effective
+`worktree-retirement` playbook. Verify acceptance, every commit and local
+change, authorization and disuse immediately before removal. Preserve
+shared repositories, unmerged work and retained evidence. Use restricted
+custody for public issues. Update the same handoff to
+`Graph retirement complete` only after verifying actual disposition.
+Otherwise retain pending with one reason, owner and next event.

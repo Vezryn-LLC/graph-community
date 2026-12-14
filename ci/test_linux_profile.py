@@ -1,3 +1,4 @@
+# Modified by Vezryn Graph contributors for Graph Community v0.2.0 (2026).
 """Linux lifecycle fixtures use a fake manager; never control host services."""
 import json
 import os
@@ -95,12 +96,13 @@ class LinuxProfiles(unittest.TestCase):
         return current
 
     def test_selected_profile_is_bound_and_mismatched_controls_do_not_write_state(self):
-        profile = self.profile()
+        profile = dict(self.profile(), CODEX_HOME=str(self.home / 'private native % home'))
         self.run_graph('install', profile)
         self.run_graph('start', profile)
         started = self.manager()['started_environment']
         self.assertEqual({key: started[key] for key in profile}, profile)
         self.assertIn('%%', self.unit.read_text())
+        self.assertIn('Selected profile differs', self.run_graph('start', self.profile(), ok=False).stderr)
         self.run_graph('stop', profile)
         marker = Path(profile['VEZRYN_GRAPH_STATE']) / 'stop-request'
         self.assertTrue(marker.is_file())

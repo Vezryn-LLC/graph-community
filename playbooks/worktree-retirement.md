@@ -5,6 +5,7 @@ trigger: "A known issue-owned temporary worktree reaches closeout, including a l
 default_skills:
   - source-custody
 ---
+<!-- Modified by Vezryn Graph contributors for Graph Community v0.2.0 (2026). -->
 
 # Worktree Retirement
 
@@ -37,7 +38,7 @@ normal issue/session handoff evidence; no cleanup daemon, inventory or sweeper.
    or in-flight users of that exact path/branch. No active/current checkout may be
    removed. If inactivity or dependent use cannot be established, preserve and
    name the missing evidence. Do not kill processes to make cleanup possible.
-4. Fetch the current target/default branch with native Git. Protect all unique
+4. Fetch only the approved integration target with native Git. Protect all unique
    committed and uncommitted work. Check `git -C <path> status --porcelain
    --untracked-files=all` **and** `git -C <path> ls-files --others --ignored
    --exclude-standard`; meaningful ignored files count too. Check task HEAD still
@@ -77,3 +78,15 @@ branch, safety evidence and remaining next step. Reconcile known pending closeou
 on meaningful completion/merge/recovery events and coordinator restart, even with
 no ready backlog. Do not scan arbitrary old worktrees or perform broad cleanup.
 Follow `policies/ENGINEERING.md`; independent review is conditional.
+
+## Source and acceptance boundaries
+
+Read the original mode, approved base and acceptance record before these
+checks. Preserve drafts and staged work until explicitly accepted. For
+evidence-only work without a PR, verify the accepted deliverable, retained
+evidence and lack of any unique local changes against the allocated base.
+Keep persistent repositories and shared Git directories. The linked
+worktree removal procedure does not apply to standalone clones. Retain a
+disposable clone until separately authorized exact cleanup verifies all
+refs, ignored files, independent backing, nested users and linked worktrees.
+Record the remaining disposition and owner.

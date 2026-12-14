@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+# Modified by Vezryn Graph contributors for Graph Community v0.2.0 (2026).
 """Experimental native Windows per-user CLI; manual detached start, no task kills."""
 from __future__ import annotations
 
@@ -14,7 +15,10 @@ import subprocess
 import sys
 import tempfile
 
+# Runtime commands must leave the reviewed payload unchanged.
+sys.dont_write_bytecode = True
 import graph_platform as platform
+import library
 from graph_windows_native import api
 
 ROOT = Path(__file__).resolve().parent
@@ -211,14 +215,20 @@ def uninstall():
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     sub = parser.add_subparsers(dest='command', required=True)
-    for command in ('install', 'start', 'stop', 'uninstall', 'logs', 'capabilities', 'version', 'check-update', 'apply-update', 'doctor', 'queue', 'library'):
+    for command in ('install', 'start', 'stop', 'uninstall', 'logs', 'capabilities', 'version', 'check-update', 'apply-update', 'doctor', 'queue', 'report', 'library'):
         command_parser = sub.add_parser(command)
         if command in ('version', 'check-update', 'apply-update', 'doctor', 'queue'):
             command_parser.add_argument('--json', action='store_true')
         if command == 'library':
-            command_parser.add_argument('--explain', action='store_true')
-    sub.add_parser('status').add_argument('--json', action='store_true')
+            library.add_options(command_parser)
+    sub.choices['report'].add_argument('--issue')
+    sub.choices['report'].add_argument('--json', action='store_true')
+    status_args = sub.add_parser('status').add_mutually_exclusive_group()
+    status_args.add_argument('--json', action='store_true')
+    status_args.add_argument('--issue')
+    sub.choices['queue'].add_argument('--dispatch-only', action='store_true')
     sub.add_parser('repo').add_argument('args', nargs=argparse.REMAINDER)
+    sub.add_parser('inference').add_argument('args', nargs=argparse.REMAINDER)
     args = parser.parse_args()
     try:
         if args.command == 'capabilities':
@@ -226,9 +236,16 @@ def main():
             return 0
         if platform.platform_name() != 'windows':
             raise RuntimeError('Native Windows runner requires Windows; Linux/WSL is not a substitute')
-        if args.command in ('repo', 'doctor', 'queue', 'library', 'version', 'check-update', 'apply-update'):
-            file = 'watcher.py' if args.command in ('repo', 'doctor', 'queue', 'library') else 'graph_update.py'
-            return subprocess.call([sys.executable, '-B', str(ROOT / file), args.command, *(args.args if args.command == 'repo' else ['--explain'] if getattr(args, 'explain', False) else ['--json'] if getattr(args, 'json', False) else [])])
+        if args.command in ('library', 'report'):
+            return subprocess.call([sys.executable, '-B', str(ROOT / 'watcher.py'), *sys.argv[1:]])
+        if args.command == 'queue' and args.dispatch_only:
+            return subprocess.call([sys.executable, '-B', str(ROOT / 'watcher.py'), 'queue',
+                                    '--dispatch-only', *(['--json'] if args.json else [])])
+        if args.command == 'status' and args.issue is not None:
+            return subprocess.call([sys.executable, '-B', str(ROOT / 'watcher.py'), 'status', '--issue', args.issue])
+        if args.command in ('repo', 'inference', 'doctor', 'queue', 'version', 'check-update', 'apply-update'):
+            file = 'watcher.py' if args.command in ('repo', 'inference', 'doctor', 'queue') else 'graph_update.py'
+            return subprocess.call([sys.executable, '-B', str(ROOT / file), args.command, *(args.args if args.command in ('repo', 'inference') else ['--json'] if getattr(args, 'json', False) else [])])
         if args.command == 'status':
             value = status()
             print(json.dumps(value) if args.json else 'Graph: ' + value['service'] + (' · ' + value['diagnostic'] if value.get('diagnostic') else ''))

@@ -1,4 +1,10 @@
 # Platform limits and host qualification
+<!-- Modified by Vezryn Graph contributors for Graph Community v0.2.0 (2026). -->
+
+For v0.2.0 the Linux adapter is enabled. The macOS and Windows adapters
+remain experimental. The table records earlier host trials. No later code
+change inherits native qualification from those trials. Verify the exact
+checkout, client, hooks and workload on the intended host.
 
 | Target | Implemented source | Observed evidence / remaining gate |
 | --- | --- | --- |
@@ -21,12 +27,12 @@ Default config/state roots:
   under the config parent's `windows-runner/` directory.
 
 Explicit `VEZRYN_GRAPH_*` compatibility overrides take precedence. Use absolute
-paths containing spaces in qualification. Linux/macOS hook journals remain source-local
-`.graph/subagent-events.jsonl`. Windows ownership events use the protected state
-root's `subagent-events.jsonl`, outside the writable source checkout. Existing
-Windows source-local history causes a fail-closed reconciliation error; it is
-never silently moved, ignored or erased. Preserve and reconcile that history
-before using this source. Keep pristine manifest/source separate from runtime copies.
+paths containing spaces in qualification. All adapters use the selected private
+state root for `subagent-events.jsonl`. A source-local journal from an earlier
+installation blocks watcher startup. Preserve that evidence and follow the
+[upgrade instructions](QUICKSTART.md#preserve-work-across-upgrades).
+Keep the verified Git runtime unchanged. Use a separate, durable, authorized
+workspace for worker source and Git metadata.
 
 Linux user-service control still requires Bash/GNU utilities/systemd; foreground
 Python does not require a service install. User install creates files/link without
@@ -59,8 +65,9 @@ authorize a weaker fallback.
 
 ## Isolated smoke and real-host sequence
 
-On each **actually authorized native host**, copy the reviewed artifact privately
-into a disposable runtime directory; inspect its manifest first. Run:
+On each authorized native host, follow the
+[verified checkout procedure](QUICKSTART.md#prepare-for-native-work).
+Inspect the release commit and manifest first. From that checkout run
 
 ```sh
 python3 -B watcher.py capabilities
@@ -75,8 +82,15 @@ It reports local primitive execution, not a Codex client or supported platform.
 The package checker alone supplies no native Mac/Windows evidence; native observations
 above were separate controlled trials.
 
-Before unattended work, qualify the intended native client's trusted hook loading
-and actual SessionStart/SubagentStart/SubagentStop delivery. The POSIX command
+Before unattended work, review changed hook definitions in the intended native
+client and confirm all five hooks are enabled and trusted for this profile.
+On an authorized trial, check actual `SessionStart`, `SubagentStart` and
+`SubagentStop` delivery. For a successful launch, verify that `PreToolUse`
+and `PostToolUse` record `spawn_attempted` and `spawned` in the private
+journal with the same call digest. A name-only return leaves worker identity
+unknown. Preserve gaps in earlier records.
+
+The POSIX command
 requires explicit root/Python paths supplied by the watcher. The Windows client
 uses the included reviewed `commandWindows` override: fixed PowerShell invokes
 the explicit Python/root environment values without shell interpolation of their
@@ -85,9 +99,10 @@ and profile still requires supported hook trust and actual event verification. N
 
 Read the generic policies, create the lifecycle labels using normal GitHub tools,
 enroll only an authorized disposable repository, and make one bounded issue ready.
-If the real Codex client requires Git trust, initialize a **fresh private** Git
-repository for this clean source; import no old objects/remotes/history. Then use
-the matching platform runner to demonstrate actual native worker→validation→PR.
+Use the matching platform runner from the clean, pinned Git checkout to
+demonstrate actual native worker, validation and PR delivery. A standalone
+archive lacks Git context. Creating an unrelated Git root breaks the
+[history check](IMPORT.md). Preserve project and hook trust settings.
 
 Observe explicit stop/drain, surviving coordinator after watcher interruption,
 safe restart/no duplicate claim, partial and unreadable journal, missing/PID-reused

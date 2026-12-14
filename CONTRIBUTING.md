@@ -1,4 +1,5 @@
 # Contributing
+<!-- Modified by Vezryn Graph contributors for Graph Community v0.2.0 (2026). -->
 
 Graph Community is public under [Apache-2.0](LICENSE). Contributors must have
 rights to their changes and preserve applicable copyright/license notices.
@@ -145,7 +146,7 @@ This command creates a local artifact only, with no tag, upload or release.
 
 Keep existing releases and their artifacts immutable. A merged PR is not release
 authorization. Record exact source/manifest identity, changed behavior and applicable evidence before
-an owner-authorized tag/release. Source activation remains unavailable.
+an owner-authorized tag/release. Automatic updates remain unavailable.
 
 Reuse valid native platform evidence when contracts are unchanged; do not replay
 qualification just for Markdown additions. Recheck an affected boundary when a

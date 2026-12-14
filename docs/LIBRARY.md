@@ -1,15 +1,18 @@
 # Default engineering library
+<!-- Modified by Vezryn Graph contributors for Graph Community v0.2.0 (2026). -->
 
-Graph Community ships 22 engineering playbooks, 10 skills and six coordinator
-policies. They are Markdown instructions for native Codex, not plugins, an
-execution engine or a model API. A fresh install needs no user overrides to
+Graph Community ships 25 playbooks, 15 skills and seven policies. Native
+Codex reads these as Markdown instructions. A fresh install needs no user overrides to
 route feature, bug, prototype, docs, research, integration, PR repair, validation
 and recovery work. See [the complete inventory and review](GUIDANCE-REVIEW.md).
 
 ## First assignment
 
-Read [the quickstart](../QUICKSTART.md), authenticate your own GitHub/Codex tools,
-create the four lifecycle labels and enroll a repository you control. Run:
+Use the [pinned Git runtime and separate work area](../QUICKSTART.md#prepare-for-native-work).
+Qualify your GitHub and Codex tools and trusted hooks. Follow the
+[foreground trial](../QUICKSTART.md#one-real-issue-only-after-native-hostaccount-authorization)
+to create the lifecycle labels and enroll a repository you control. Check
+the queue and effective instructions before the live command.
 
 ```sh
 python3 -B watcher.py repo list
@@ -24,9 +27,9 @@ capability or model entitlement is included.
 
 The coordinator reads the actual ready issue and all current ownership/dependency
 context. [Routing examples](../policies/ROUTING_MATRIX.md) suggest one primary
-playbook and 1–3 useful skills. [Model selection](../policies/MODEL_ROUTING.md)
-checks the installed client, preserves capable configured defaults and falls back
-to supported native settings. Priority is urgency, not reasoning difficulty.
+playbook and only useful skills. [Model selection](../policies/MODEL_ROUTING.md)
+respects the installed client's defaults and any
+[pinned native profile](INFERENCE.md). Priority is urgency, not reasoning difficulty.
 For example, a scoped feature normally uses `implement-and-deliver` and
 `change-aware-verification`; an observed regression uses `diagnose-and-repair`.
 
@@ -35,6 +38,55 @@ implements in an isolated branch/worktree, verifies actual behavior and complete
 the ordinary GitHub lifecycle. Read [delegation](../policies/DELEGATION.md).
 Recommendations do not guarantee quality, concurrency or successful delivery.
 Native/global/project instructions and the user's authority remain applicable.
+
+## Read and delegate
+
+The following commands only read local files. They never consult an issue
+or start a worker. The Linux, macOS and Windows commands listed in the
+[quickstart](../QUICKSTART.md) also forward these library options.
+
+```sh
+python3 -B watcher.py library --core
+python3 -B watcher.py library --read ISSUE_LIFECYCLE#parent-delivery
+python3 -B watcher.py library --read DELEGATION#interruption-and-handoff
+python3 -B watcher.py library --read CREATIVE_ROUTING
+python3 -B watcher.py library --packet https://github.com/example/project/issues/7 staged implement-and-deliver change-aware-verification
+```
+
+The core reads six standing policies, lists conditional topics and names
+the available methods. Creative routing is read only when relevant.
+Use `--read POLICY` for the whole policy. A replacement is read in full
+unless it has a single standalone `<!-- graph-on-demand -->` line outside
+a fenced code block. Text before the marker stays in the core. Start
+each topic with a unique `## Heading`. Lowercase the heading and join
+words with hyphens to name it. Duplicate headings, multiple markers or
+unassigned conditional text require inspecting the whole effective policy.
+Never retrieve a disabled default to fill a missing topic.
+
+For a large outcome read the effective `plan-large-delivery` playbook.
+Verify current dependencies before qualifying the next useful child.
+For example, if an interface is delivered but installation still fails,
+reproduce that failure and scope the next child to restoring the install.
+Keep other independent work moving. On restart inspect the same claim,
+worker and PR before deciding whether anything needs to run again.
+
+To send a worker to a different repository choose the actual issue URL,
+delivery mode, one playbook and optionally skill names. The modes are
+`at-merge`, `draft-only`, `staged`, `evidence-only` and `contribution`.
+Check the matching DELEGATION topic against the owner's request. A new
+DELEGATION replacement needs topics named `worker-instructions`, the chosen
+mode and, for a primary worker, `worker-closeout`. Missing terms stop
+packet rendering. If an older replacement supplies sufficient instructions
+in another format, use its actual text directly within user authority.
+
+**Keep the packet private.** It includes the issue URL, those effective
+topics and the literal ENGINEERING, selected playbook and skill files with
+their paths and SHA-256 digests. Selected bodies retain UTF-8 bytes and line
+endings. The output has section separators and a final newline. It can
+include sensitive local guidance. Pass the complete insert privately along
+with the original task or access, target instructions, approved base, owner,
+exact source, expected result and constraints. Never post it on a PR.
+A missing, empty or unreadable selected file fails before output.
 
 ## Overrides and disable markers
 
@@ -78,22 +130,27 @@ omitted. For example, a replacement plus its marker is reported as `disabled`;
 removing the marker changes it to `overridden`, and removing the replacement
 restores `bundled`.
 
-The explanation preserves the existing resolver: a file symlink can supply a
-replacement, a broken replacement falls back to the bundled file if present,
-and a marker only disables when its target exists. `override_symlink` identifies
+A valid file symlink can supply a replacement. **Upgrade change** — a
+broken replacement now makes that entry missing, and a dangling marker
+still disables it. Previously either could silently restore a bundled file.
+Repair or intentionally remove the broken link before expecting that entry
+to return. Invalid override directories also withhold affected entries.
+`override_symlink` identifies
 a local symlink without exposing its target. `missing` means a discovered entry
 has no effective regular file (for example, a directory named like a Markdown
 file), not that an unknown name was disabled. An inspection error is reported as
 `library_inspection_unavailable`, without exception text or partial conclusions.
 This view does not validate Markdown content, grant permissions or change routing.
-The ordinary `library` command and coordinator inventory remain unchanged.
+The ordinary `library` command and coordinator retain the path inventory format.
 
-Changes are read on the next coordinator launch. Drain existing work before
-changing guidance that must take effect consistently; service environment overrides
-must be set in that service, not just an unrelated shell. Graph does not write
-user overrides, install these skills globally or change Codex settings. Source
-activation remains unavailable; use the existing reviewed manual installation
-process. Preserve overrides, config and in-flight ownership during replacement.
+Each command resolves the current files. The coordinator prompt includes
+effective paths. Session hooks point to the core and packet tools. Worker
+hooks include short effective engineering text or direct the worker to
+the complete packet when it exceeds the hook budget. Hooks are advisory. Drain existing work before
+changing effective guidance and restart the watcher to record its new digest.
+Check `graph version --json` in the service environment. Graph does not write
+user overrides, install these skills globally or change Codex settings. Use
+the reviewed manual installation process for runtime replacements. Preserve overrides, config and in-flight ownership during replacement.
 
 ## Verification limits
 
@@ -102,7 +159,8 @@ and modes, known private-data markers, independent Git roots when Git metadata i
 present, local documentation links and existing accounts-free primitive checks.
 It also runs `ci/test_library.py`: a fresh synthetic home, replacement/disable
 precedence, installation replacement preserving overrides, custom roots and
-literal selected guidance through the real launcher to a fake client process.
-The test explicitly substitutes executable discovery; it does not qualify native
-binary detection, model judgment, account access, trusted hook delivery or a live
-GitHub task. The runtime modules are unchanged by this library update.
+literal selected guidance through the launcher to a fake client process.
+The tests exercise the local hook script, packet bytes, conditional topics
+and all delivery boundaries. Substituted executable discovery and synthetic
+events do not qualify native binary detection, model judgment, account access,
+trusted hook delivery or a live GitHub task.

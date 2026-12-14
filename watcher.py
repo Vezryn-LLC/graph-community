@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+# Modified by Vezryn Graph contributors for Graph Community v0.2.0 (2026).
 """Tiny GitHub watcher that wakes one native Codex coordinator."""
 from __future__ import annotations
 
@@ -11,16 +12,22 @@ import os
 from pathlib import Path
 import platform as host_platform
 import re
-import shlex
 import stat
 import subprocess
 import sys
 import time
 import tomllib
+import uuid
+
+# Runtime commands must leave the reviewed payload unchanged.
+sys.dont_write_bytecode = True
+import inference
+import reporting
+import recovery as custody
 
 import graph_platform as platform
 
-from library import explain as library_explain, instructions as library_instructions, resolve as library_resolve
+import library as methods
 
 ROOT = Path(__file__).resolve().parent
 CONFIG, STATE = platform.paths()
@@ -43,18 +50,8 @@ def doctor() -> dict:
     except (OSError, ValueError, RuntimeError):
         native = {'status': 'unavailable', 'diagnostic': 'Put a supported native Codex executable on PATH; script wrappers may be unsupported'}
 
-    # Do not use enrolled(): preflight must safely reject linked, oversized,
-    # foreign-owned or permissive config rather than expose names or raw errors.
     try:
-        with platform.private_read(CONFIG) as file:
-            data = tomllib.load(file)
-        repos = data.get('repositories', [])
-        if not isinstance(repos, list) or not all(isinstance(repo, str) for repo in repos):
-            raise ValueError('Invalid repository list')
-        for repo in repos:
-            validate_repo(repo)
-        if len({repo.lower() for repo in repos}) != len(repos):
-            raise ValueError('Duplicate repository')
+        repos = read_enrollment()
         config = {'status': 'available', 'repository_count': len(repos)}
     except FileNotFoundError:
         config = {'status': 'not_configured', 'repository_count': None,
@@ -67,9 +64,8 @@ def doctor() -> dict:
         overrides = Path(os.environ.get('VEZRYN_GRAPH_LIBRARY', str(CONFIG.parent / 'library'))).expanduser()
         if (overrides.exists() or overrides.is_symlink()) and not overrides.is_dir():
             raise ValueError('Override location is not a directory')
-        effective = library_resolve(ROOT, overrides)
-        required = ('ISSUE_SELECTION', 'ISSUE_LIFECYCLE', 'ENGINEERING',
-                    'MODEL_ROUTING', 'ROUTING_MATRIX', 'DELEGATION')
+        effective = methods.resolve(ROOT, overrides)
+        required = methods.STANDING
         readable = {name for name, path in effective.items() if path.is_file() and os.access(path, os.R_OK)}
         library = {'status': 'available' if len(readable) == len(effective) else 'unavailable',
                    'effective_entries': len(effective), 'readable_entries': len(readable),
@@ -111,30 +107,73 @@ def print_doctor(as_json=False):
 
 
 def validate_repo(name: str) -> str:
-    if not REPO.fullmatch(name):
+    if not isinstance(name, str) or not REPO.fullmatch(name) or name.split('/')[1] in ('.', '..'):
         raise ValueError("Repository must be owner/name, e.g. example/project")
     return name
 
 
-def enrolled() -> list[str]:
-    if not CONFIG.exists():
-        return []
-    if platform.platform_name() == 'windows':
-        platform.check_private(CONFIG.parent, directory=True)
-    platform.check_private(CONFIG)
-    with CONFIG.open("rb") as file:
+BINDING_FIELDS = ('name', 'full_name', 'owner', 'repository_id', 'database_id', 'bound_at', 'origin')
+
+
+def valid_identity(binding):
+    full = binding.get('full_name')
+    return (isinstance(full, str) and REPO.fullmatch(full)
+            and full.split('/')[1] not in ('.', '..')
+            and isinstance(binding.get('owner'), str)
+            and binding['owner'].lower() == full.split('/')[0].lower()
+            and type(binding.get('database_id')) is int and binding['database_id'] > 0
+            and isinstance(binding.get('repository_id'), str) and bool(binding['repository_id'])
+            and binding['repository_id'].isascii() and binding['repository_id'].isprintable()
+            and not any(c.isspace() for c in binding['repository_id']))
+
+
+def enrollment_name(entry):
+    if isinstance(entry, str):
+        return validate_repo(entry)
+    if (not isinstance(entry, dict) or set(entry) != set(BINDING_FIELDS)
+            or not valid_identity(entry) or not isinstance(entry['bound_at'], str)
+            or not entry['bound_at'].strip() or not entry['bound_at'].isascii()
+            or not entry['bound_at'].isprintable() or entry['origin'] not in ('enrollment', 'readback')):
+        raise ValueError('Invalid repository binding')
+    return validate_repo(entry['name'])
+
+
+def validate_entries(entries):
+    if not isinstance(entries, list):
+        raise ValueError('Invalid enrollment list')
+    if len({enrollment_name(item).lower() for item in entries}) != len(entries):
+        raise ValueError('Duplicate repository enrollment')
+    bindings = [item for item in entries if isinstance(item, dict)]
+    for key in ('database_id', 'repository_id'):
+        if len({item[key] for item in bindings}) != len(bindings):
+            raise ValueError('Duplicate repository identity. Check existing bindings for a rename.')
+    return entries
+
+
+def read_enrollment():
+    if platform.platform_name() == 'macos':
+        platform.check_private(CONFIG)
+    with platform.private_read(CONFIG) as file:
         data = tomllib.load(file)
-    repos = data.get("repositories", [])
-    if not isinstance(repos, list) or not all(isinstance(r, str) for r in repos):
-        raise ValueError(f"Invalid repositories in {CONFIG}")
-    for repo in repos:
-        validate_repo(repo)
-    if len({repo.lower() for repo in repos}) != len(repos):
-        raise ValueError(f"Duplicate repositories in {CONFIG}")
-    return repos
+    if data.keys() - {'repositories'}:
+        raise ValueError('Unknown enrollment fields. Preserve this configuration and check its format.')
+    return validate_entries(data.get('repositories', []))
 
 
-def save(repos: list[str]) -> None:
+def enrollment_entries():
+    try:
+        CONFIG.lstat()
+    except FileNotFoundError:
+        return []
+    return read_enrollment()
+
+
+def enrolled() -> list[str]:
+    return [enrollment_name(entry) for entry in enrollment_entries()]
+
+
+def save(repos: list) -> None:
+    validate_entries(repos)
     platform.require("private_state")
     platform.private_directory(CONFIG.parent)
     tmp = CONFIG.with_name(CONFIG.name + f".{os.getpid()}.tmp")
@@ -147,8 +186,14 @@ def save(repos: list[str]) -> None:
             platform.file_permissions(tmp)
             file.write("repositories = [\n")
             for repo in repos:
-                file.write(f"  {json.dumps(repo)},\n")
+                if isinstance(repo, str):
+                    row = json.dumps(repo)
+                else:
+                    row = '{' + ', '.join(f'{k} = {json.dumps(repo[k])}' for k in BINDING_FIELDS) + '}'
+                file.write(f"  {row},\n")
             file.write("]\n")
+        if tmp.stat().st_size > 8 * 1024 * 1024:
+            raise ValueError('Enrollment exceeds the private reader limit')
         os.replace(tmp, CONFIG)
     finally:
         if created:
@@ -170,14 +215,121 @@ def manage(action: str, repo: str | None) -> None:
             platform.lock_exclusive(lock)
         except BlockingIOError as error:
             raise RuntimeError("Enrollment is being edited; retry the repo command after the other editor finishes") from error
-        current = enrolled()
-        match = {item.lower(): item for item in current}
-        if action == "add" and repo.lower() not in match:
-            current.append(repo)
-        if action == "revoke":
-            current = [item for item in current if item.lower() != repo.lower()]
+        current = enrollment_entries()
+        matches = {enrollment_name(item).lower(): i for i, item in enumerate(current)}
+        index = matches.get(repo.lower())
+        if action == 'revoke':
+            if index is None:
+                print(f'Not enrolled: {repo}')
+                return
+            current.pop(index)
+        elif action == 'add' and index is not None:
+            status, detail = admission_check(current[index])
+            if status != 'verified':
+                raise ValueError(f'Identity {status}. {detail}')
+            print(f'Already enrolled: {repo}')
+            return
+        else:
+            if action == 'bind' and index is None:
+                raise ValueError(f'{repo} is not enrolled. Use repo add to enroll a new repository.')
+            previous = current[index] if index is not None else None
+            live, status = lookup_identity(repo)
+            if live is None:
+                raise ValueError(f'Cannot verify repository identity ({status}). Check gh access and retry.')
+            if isinstance(previous, dict):
+                if not same_repository(previous, live):
+                    raise ValueError('Repository identity changed. Preserve the original binding and reconcile ownership.')
+                if live['full_name'].lower() == previous['name'].lower() == previous['full_name'].lower():
+                    print(f'Binding verified: {repo}')
+                    return
+            elif live['full_name'].lower() != repo.lower():
+                raise ValueError('Name redirects elsewhere. Verify the canonical repository before enrolling it.')
+            binding = dict(live, name=live['full_name'],
+                           origin='enrollment' if action == 'add' else 'readback',
+                           bound_at=time.strftime('%Y-%m-%dT%H:%M:%SZ', time.gmtime()))
+            if index is None:
+                current.append(binding)
+            else:
+                current[index] = binding
+            repo = binding['name']
+            if isinstance(previous, dict):
+                save_rename(current, previous['name'], repo)
+                print(f'Reconciled: {previous["name"]} -> {repo}')
+                return
         save(current)
     print(f"{action}: {repo} ({len(current)} enrolled)")
+
+
+def save_rename(entries, old, new):
+    """Do not detach a name-keyed assignment from its identity during a move."""
+    platform.private_directory(STATE)
+    with platform.open_lock(STATE / 'watcher.lock') as lock:
+        try:
+            platform.lock_exclusive(lock)
+        except BlockingIOError as error:
+            raise RuntimeError('Drain the watcher before reconciling a rename') from error
+        state = load_run_state()
+        names = {old.lower(), new.lower()}
+        if (state.get('hold') or state.get('pending') or state.get('recovery_checks')
+                or state.get('recovery_refs') or any(reference(k)[0] in names for k in state['issues'])):
+            raise RuntimeError('Preserve both names and reconcile outstanding assignments before renaming')
+        save(entries)
+
+
+def lookup_identity(repo):
+    data, status = repo_read(f'repos/{repo}')
+    if status != 'available':
+        return None, status
+    if isinstance(data, dict) and isinstance(data.get('owner'), dict):
+        identity = dict(owner=data['owner'].get('login'), full_name=data.get('full_name'),
+                        database_id=data.get('id'), repository_id=data.get('node_id'))
+        if valid_identity(identity):
+            return identity, status
+    return None, 'invalid_response'
+
+
+def same_repository(saved, live):
+    return all(saved[key] == live[key] for key in ('database_id', 'repository_id'))
+
+
+def admission_check(entry):
+    repo = enrollment_name(entry)
+    if isinstance(entry, str):
+        return 'unbound', f'Confirm the current owner and repository before running repo bind {repo}'
+    live, status = lookup_identity(repo)
+    if live is None:
+        return 'unavailable', f'Identity read failed ({status}). Check gh access and retry.'
+    if not same_repository(entry, live):
+        return 'rebound', 'Repository IDs changed. Preserve the binding and reconcile ownership before re-enrolling.'
+    if live['full_name'].lower() != repo.lower() or entry['full_name'].lower() != repo.lower():
+        return 'renamed', f"Verify the move to {live['full_name']} before running repo bind {repo}"
+    return 'verified', 'Identity verified'
+
+
+def verified_scope(previous=None):
+    """Keep failed identity checks separate from explicit revocations."""
+    verified, held = {}, set()
+    for entry in enrollment_entries():
+        repo = enrollment_name(entry)
+        if previous is not None and repo not in previous:
+            held.add(repo.lower())
+            continue
+        if previous is not None and previous[repo] != entry:
+            status, detail = 'changed', 'Enrollment changed during discovery. Recheck on the next scan.'
+        else:
+            status, detail = admission_check(entry)
+        if status == 'verified':
+            verified[repo] = entry
+        else:
+            held.add(repo.lower())
+            print(f'{repo}: identity {status}. {detail}', file=sys.stderr, flush=True)
+    # A revoke or rebind can finish while gh is waiting on a remote read.
+    current = {enrollment_name(entry): entry for entry in enrollment_entries()}
+    for repo in list(verified):
+        if current.get(repo) != verified[repo]:
+            del verified[repo]
+            held.add(repo.lower())
+    return verified, held
 
 
 LIFECYCLE_LABELS = ('status:ready', 'status:in-progress', 'status:awaiting-merge', 'status:blocked')
@@ -336,21 +488,31 @@ def backlog(repositories: list[str]) -> tuple[list[dict], int]:
 
 
 def queue_report(explain=False) -> dict:
-    """User-invoked metadata snapshot, without watcher state or eligibility inference."""
-    report = {'schema_version': 1, 'source': 'GitHub gh issue list (open, status:ready)',
+    """Combine ready metadata with local holds, never eligibility or liveness."""
+    state = load_run_state()
+    excluded = custody.excluded(state)
+    report = {'schema_version': 1, 'source': 'GitHub gh api identity and gh issue list (open, status:ready)',
               'complete': True, 'repositories': [],
-              'limits': 'READY_LABEL_CANDIDATE only; ownership, dependencies, blocked comments and recovery/source gates are not evaluated'}
+              'dispatch': custody.dispatch(state, STOP_REQUEST),
+              'limits': 'READY_LABEL_CANDIDATE only. Local exclusions are cached. Verify ownership, dependencies and source.'}
     try:
-        repos = enrolled()
+        repos = enrollment_entries()
     except (OSError, ValueError, RuntimeError):
         report.update(complete=False, configuration='unavailable',
                       diagnostic='Enrollment unreadable, unsafe or invalid; inspect configuration privately')
         repos = []
     else:
         report['configuration'] = 'available' if repos else 'no_enrolled_repositories'
-    for repo in repos:
+    for binding in repos:
+        repo = enrollment_name(binding)
+        status, detail = admission_check(binding)
         entry = {'repository': repo, 'status': 'failed', 'candidates': [], 'observed_at': None,
-                 'source_age_seconds': None}
+                 'source_age_seconds': None, 'identity': status}
+        if status != 'verified':
+            entry['diagnostic'] = f'Identity {status}. {detail}'
+            report['complete'] = False
+            report['repositories'].append(entry)
+            continue
         try:
             issues = ready_metadata(repo)
             entry['observed_at'] = time.strftime('%Y-%m-%dT%H:%M:%SZ', time.gmtime())
@@ -362,6 +524,7 @@ def queue_report(explain=False) -> dict:
                 if 'status:ready' in labels:
                     entry['candidates'].append({'number': issue['number'], 'updated_at': issue['updatedAt'],
                         'classification': 'READY_LABEL_CANDIDATE',
+                        'recovery_held': f"{repo.lower()}#{issue['number']}" in excluded,
                         'lifecycle_labels': sorted(labels & {'status:ready', 'status:blocked',
                                                            'status:in-progress', 'status:awaiting-merge'})})
         except (OSError, subprocess.CalledProcessError, subprocess.TimeoutExpired, ValueError):
@@ -387,6 +550,7 @@ def print_queue(as_json=False, explain=False) -> int:
     else:
         print(f"Queue snapshot: {report['generated_at']} | {'complete' if report['complete'] else 'INCOMPLETE'}")
         print('Source: ' + report['source'])
+        print('Dispatch: ' + report['dispatch'])
         print(report['limits'])
         if 'diagnostic' in report:
             print(report['diagnostic'])
@@ -394,11 +558,11 @@ def print_queue(as_json=False, explain=False) -> int:
             print('No enrolled repositories; use repo add owner/name to enroll one')
         for entry in report['repositories']:
             count = 'candidate count unknown' if entry['status'] == 'failed' else f"{len(entry['candidates'])} candidates"
-            print(f"{entry['repository']}: {entry['status']} | {count}" +
+            print(f"{entry['repository']}: {entry['status']} | identity {entry['identity']} | {count}" +
                   (f" | source {entry['observed_at']} (age {entry['source_age_seconds']}s)" if entry['observed_at'] else ''))
             for candidate in entry['candidates']:
                 print(f"  #{candidate['number']} READY_LABEL_CANDIDATE | updated {candidate['updated_at']} | " +
-                      ', '.join(candidate['lifecycle_labels']))
+                      ', '.join(candidate['lifecycle_labels']) + (' | recovery held' if candidate['recovery_held'] else ''))
                 if explain:
                     detail = candidate['explanation']
                     print(f"    {detail['classification']} | {', '.join(detail['reasons'])} | observed {detail['observed_at']}")
@@ -643,7 +807,7 @@ def explain_queue(report):
         'worker source and authority. Reverse links, runtime and acceptance are not audited. '
         'At most 20 candidates, 20 related reads, 20 comments/dependencies/PRs and 100 labels; no pagination.')
     report['explanation_limits'] = {'candidates': 20, 'related_reads': 20}
-    allowed = {entry['repository'].lower() for entry in report['repositories']}
+    allowed = {entry['repository'].lower() for entry in report['repositories'] if entry['identity'] == 'verified'}
     remaining, related_remaining = QUEUE_EXPLAIN_LIMIT, QUEUE_EXPLAIN_LIMIT
     for entry in report['repositories']:
         for candidate in entry['candidates']:
@@ -839,19 +1003,8 @@ def stale_dependency(old):
 
 def dependency_candidate(key, value):
     """Prompt payload is bounded; the coordinator rereads the complete parent."""
-    out = {k: value.get(k) for k in ('mode', 'status', 'diagnostics', 'declaration_fingerprint', 'reference_fingerprint', 'intended_links_omitted') if k in value}
+    out = {k: value[k] for k in ('mode', 'status') if k in value}
     out['parent' if not key.startswith('dependency-scan:') else 'repository'] = key.removeprefix('dependency-scan:')
-    for field in ('links', 'intended_links', 'native_only_links'):
-        links = value.get(field)
-        out[field] = links[:10] if isinstance(links, list) else None
-        if isinstance(links, list) and len(links) > 10:
-            out[field + '_omitted'] = out.get(field + '_omitted', 0) + len(links) - 10
-    out['native_read_status'] = (value.get('native') or {}).get('read_status')
-    out['evidence'] = [dict(e, merged_prs=e.get('merged_prs', [])[:3]) for e in value.get('evidence', [])[:10]]
-    out['evidence_omitted'] = max(0, len(value.get('evidence', [])) - 10)
-    if value.get('last_known_good'):
-        good = value['last_known_good']['observation']
-        out['last_known_good'] = {'stale': True, 'links': (good.get('links') or [])[:10]}
     return out
 
 
@@ -948,127 +1101,150 @@ def dependency_changes(repositories: list[str], previous: dict) -> tuple[dict, l
         first_signal = value.get('status') != 'current' or value.get('mode') in {'references', 'none'} or terminal
         if value != old and (old is not None or first_signal):
             changes.append(dependency_candidate(key, value))
-    if len(changes) > 40:
-        changes = changes[:39] + [{'status': 'reconciliation_scope_capped', 'omitted_candidates': len(changes) - 39,
-                                  'repositories': sorted(enrolled_names)[:20], 'repositories_omitted': max(0, len(enrolled_names) - 20), 'diagnostics': ['reread_all_blocked_parents_in_scope']}]
     return current, changes, failures
 
 
 def activation_source() -> dict:
-    """Local running-source evidence, never proof that a task's gates are satisfied."""
-    from graph_update import snapshot, git
-    evidence = {}
-    next_action = 'Inspect graph version and the actual service/process/source identity; finish draining or use the existing drain-first activation path, then reconcile preserved assignments. No unblock is established.'
-    try:
-        source = snapshot()
-        evidence = {key: source[key] for key in ('service', 'installed', 'running', 'dirty', 'runningDirty',
-                    'runtimeMatches', 'remote', 'remoteAt', 'remoteError', 'relation', 'comparedInstalled') if key in source}
-        evidence['localRef'] = git('rev-parse', 'refs/remotes/origin/main')
-        if not (source.get('service') == 'running' and source.get('tracking') is True
-                and source.get('dirty') is False and source.get('runningDirty') is False
-                and source.get('runtimeMatches') is True and source.get('running')
-                and source['running'] == source.get('installed')):
-            raise RuntimeError(source.get('diagnostic') or source.get('summary', 'Unknown running source'))
-        if evidence['localRef'] != source['installed']:
-            next_action = (f"Refresh only the tracking ref: git -C {shlex.quote(str(ROOT))} fetch --no-tags origin "
-                           'refs/heads/main:refs/remotes/origin/main; then rerun graph check-update and graph status. '
-                           'If fetch refuses or revisions still differ, inspect source ancestry; preserve assignments and do not reset or restart.')
-            raise RuntimeError('Local origin/main differs from installed HEAD; it may be stale. Cached remote evidence does not refresh this ref or verify ancestry.')
-        overrides = Path(os.environ.get('VEZRYN_GRAPH_LIBRARY', str(CONFIG.parent / 'library'))).expanduser()
-        digest = hashlib.sha256()
-        for name, path in library_resolve(ROOT, overrides).items():
-            digest.update(json.dumps([name, str(path)]).encode())
-            digest.update(path.read_bytes())
-        guidance = digest.hexdigest()
-        identity = hashlib.sha256(json.dumps([source['installed'], guidance]).encode()).hexdigest()
-        return {'status': 'verified', 'identity': identity, 'running': source['running'],
-                'checkout': str(ROOT), 'guidance': guidance, 'evidence': evidence}
-    except (RuntimeError, OSError, ValueError, KeyError) as error:
-        return {'status': 'unverified', 'diagnostic': str(error)[:500],
-                'next_action': next_action, 'evidence': evidence}
+    """Bind reconsideration to the local payload and actual effective guidance."""
+    from graph_update import snapshot
+    source = snapshot()
+    evidence = {key: source[key] for key in ('service', 'installed', 'running', 'dirty',
+                                              'runningDirty', 'runtimeMatches')}
+    if source['runtime_identity'] != 'verified' or source['service'] != 'running':
+        return {'status': 'unverified', 'diagnostic': 'Unconfirmed watcher, payload, guidance or drain.',
+                'next_action': 'Check graph version --json, reconcile work and drain before restarting '
+                               'with a reviewed installation and the same profile.', 'evidence': evidence}
+    identity = hashlib.sha256(json.dumps([source['installed'], source['source']['manifest_sha256'],
+                                          source['guidance']]).encode()).hexdigest()
+    return {'status': 'verified', 'identity': identity, 'running': source['running'], 'kind': source['source']['kind'],
+            'guidance': source['guidance'], 'evidence': evidence}
 
 
 def activation_changes(source: dict, dependencies: dict, previous: dict) -> tuple[dict, list[dict]]:
     """One bounded reconsideration per verified source identity, not per restart."""
     old = previous.get('runtime-source', {})
-    if any(key.startswith('dependency-scan:') and value.get('status') != 'current'
-           for key, value in dependencies.items()):
-        source = {'status': 'unverified', 'diagnostic': 'Enrolled blocked index incomplete; source activation reconciliation remains pending',
-                  'next_action': 'Restore the existing GitHub read and rescan; preserve assignments and verify all current gates before resumption.'}
     receipt = dict(source, last_verified=old.get('last_verified'))
-    changes = []
-    if source['status'] == 'verified':
-        receipt['last_verified'] = source['identity']
-        if source['identity'] != old.get('last_verified'):
-            # Reuse the existing enrolled blocked index. The coordinator reads the
-            # actual blocker/claim; Python neither infers source gates nor relabels.
-            parents = sorted(key for key in dependencies if reference(key))
-            changes = [{'parent': key, 'status': 'source_activation_reconciliation'} for key in parents[:39]]
-            if len(parents) > 39:
-                changes.append({'status': 'source_activation_scope_capped',
-                                'omitted_candidates': len(parents) - 39,
-                                'repositories': sorted({reference(key)[0] for key in parents})[:20],
-                                'diagnostics': ['reread_source_gated_blocked_assignments_in_scope']})
-    return receipt, changes
+    remaining = old.get('pending_reconciliation', [])
+    deferred = set(old.get('pending_repositories', []))
+    if source['status'] != 'verified':
+        return dict(receipt, pending_reconciliation=remaining, pending_repositories=sorted(deferred)), []
+    scans = {key.split(':', 1)[1]: value.get('status') == 'current'
+             for key, value in dependencies.items() if key.startswith('dependency-scan:')}
+    changed = source['identity'] != old.get('last_verified')
+    if changed:
+        deferred.update(repo for repo in scans if not scans[repo])
+    # A partial index cannot consume its source transition. Reconsider that
+    # repository once its own index returns, even on the same running build.
+    available = {key for key in dependencies if reference(key) and scans.get(reference(key)[0])}
+    remaining = sorted(set(remaining) | {key for key in available if changed or reference(key)[0] in deferred})
+    receipt.update(last_verified=source['identity'], pending_reconciliation=remaining,
+                   pending_repositories=sorted(repo for repo in deferred if not scans.get(repo)))
+    return receipt, [{'parent': key, 'status': 'source_activation_reconciliation'}
+                     for key in remaining if key in available]
+
+
+RETIREMENT_PAGE = """query($owner:String!, $name:String!, $cursor:String){
+ viewer{login}
+ repository(owner:$owner,name:$name){
+  issues(first:20,after:$cursor,orderBy:{field:CREATED_AT,direction:DESC}){
+   pageInfo{hasNextPage endCursor}
+   nodes{number state stateReason
+    comments(last:20){totalCount pageInfo{hasNextPage hasPreviousPage} nodes{body author{login}}}
+    closedByPullRequestsReferences(first:8){totalCount pageInfo{hasNextPage} nodes{url}}
+   }
+  }
+ }
+}"""
+
+
+def delivery_modes(bodies):
+    modes = set()
+    for body in bodies:
+        if body.startswith(('Graph claimed —', 'Graph retirement pending')):
+            for field in re.findall(r'^Delivery:[ \t]*(.*)$', body, re.I | re.M):
+                match = re.match(r'(at-merge|draft-only|staged|evidence-only|contribution)(?![\w-])', field, re.I)
+                modes.add(match[1].lower() if match else 'unknown')
+    return sorted(modes)
+
+
+def retirement_candidate(repo, issue, viewer):
+    """A bounded discovery hint. Conflicts require full native inspection."""
+    comments, complete = connection(issue['comments'])
+    links, all_links = connection(issue['closedByPullRequestsReferences'])
+    complete = complete and issue['comments']['pageInfo'].get('hasPreviousPage') is False
+    bodies = [c['body'] for c in comments if (c.get('author') or {}).get('login') == viewer]
+    markers = [b for b in bodies if b.startswith(('Graph retirement pending', 'Graph retirement complete'))]
+    pending = [b for b in markers if b.startswith('Graph retirement pending')]
+    if not pending:
+        return None, complete and all_links
+    terms = delivery_modes(bodies)
+    refs = {ref for b in pending for line in b.splitlines() if line.lower().startswith('pr:')
+            for ref in PR_REF.findall(line)}
+    refs.update(ref for link in links for ref in PR_REF.findall(link['url']))
+    conflict = not complete or not all_links or len(markers) > 1 or len(terms) > 1 or 'unknown' in terms or len(refs) > 4
+    evidence = []
+    for target, number in sorted(refs)[:4]:
+        if target.lower() != repo.lower():
+            conflict = True
+            continue
+        pr = github('pr', 'view', number, '--repo', repo, '--json',
+                    'state,mergedAt,isDraft,headRefOid,baseRefName,reviewDecision')
+        evidence.append(dict(pr, pr=f'{repo}#{number}'))
+    return {'issue': f"{repo}#{issue['number']}", 'state': issue['state'], 'reason': issue.get('stateReason'),
+            'marker_conflict': conflict, 'delivery_hints': terms, 'prs': evidence}, complete and all_links
 
 
 def retirement_changes(repositories: list[str], previous: dict) -> tuple[dict, list[dict], int]:
-    """Wake for explicit closeout handoffs only. Never inspect or remove local source."""
-    current, changes = {}, []
-    try:
-        for repo in repositories:
-            candidates = github("issue", "list", "--repo", repo, "--state", "all",
-                                "--search", '"Graph retirement pending" in:comments', "--limit", "1000",
-                                "--json", "number,state,stateReason,comments,closedByPullRequestsReferences")
-            for issue in candidates:
-                handoff = None
-                for comment in issue.get("comments", []):
-                    body = comment.get("body", "")
-                    if body.startswith("Graph retirement pending"):
-                        handoff = body
-                    elif body.startswith("Graph retirement complete"):
-                        handoff = None
-                if handoff is None:
-                    continue
-                # Only explicit PR links on this handoff or GitHub's closing links.
-                refs = set(PR_REF.findall(handoff))
-                for pr in issue.get("closedByPullRequestsReferences", []):
-                    refs.update(PR_REF.findall(pr.get("url", "")))
-                evidence = []
-                for pr_repo, number in sorted(refs):
-                    if pr_repo.lower() != repo.lower():
-                        continue  # Cross-repo text is never cleanup authority.
-                    pr = github("pr", "view", number, "--repo", repo, "--json", "state,mergedAt")
-                    evidence.append({"pr": f"{repo}#{number}", "state": pr["state"],
-                                     "mergedAt": pr.get("mergedAt")})
-                key = f"retirement:{repo.lower()}#{issue['number']}"
-                current[key] = {"issue": f"{repo}#{issue['number']}", "state": issue["state"],
-                                "reason": issue.get("stateReason"), "prs": evidence}
-                terminal = issue["state"] == "CLOSED" or any(
-                    pr["mergedAt"] or pr["state"] == "CLOSED" for pr in evidence)
-                if terminal and current[key] != previous.get(key):
-                    changes.append(current[key])
-        return current, changes, 0
-    except (OSError, subprocess.CalledProcessError, subprocess.TimeoutExpired, ValueError, KeyError, TypeError) as error:
-        print(f"Retirement check failed: {error}", file=sys.stderr, flush=True)
-        return {k: v for k, v in previous.items() if k.startswith("retirement:")}, [], 1
+    """One page per repository. Never erase unseen evidence after a partial scan."""
+    current = {k: v for k, v in previous.items() if k.startswith(('retirement:', 'retirement-scan:'))}
+    changes, failures = [], 0
+    errors = (OSError, subprocess.SubprocessError, ValueError, KeyError, TypeError, AttributeError)
+    for repo in repositories:
+        key = 'retirement-scan:' + repo.lower()
+        owner, name = repo.split('/')
+        try:
+            data = dependency_query(RETIREMENT_PAGE, owner=owner, name=name, cursor=previous.get(key))
+            viewer = data['viewer']['login']
+            page = data['repository']['issues']
+            cursor = page['pageInfo']['endCursor'] if page['pageInfo']['hasNextPage'] else None
+            if not viewer or (page['pageInfo']['hasNextPage'] and not cursor):
+                raise ValueError('Missing retirement page evidence')
+            for issue in page['nodes']:
+                try:
+                    candidate, complete = retirement_candidate(repo, issue, viewer)
+                    item = f"retirement:{repo.lower()}#{issue['number']}"
+                    if not complete:
+                        failures += 1
+                    if candidate is None:
+                        if complete:
+                            current.pop(item, None)
+                        continue
+                    if not complete:
+                        old = current.get(item, {})
+                        candidate['last_complete'] = old.get('last_complete', old)
+                    if candidate != previous.get(item) and (candidate['marker_conflict'] or
+                            candidate['state'] == 'CLOSED' or any(p['state'] in ('CLOSED','MERGED')
+                                                               for p in candidate['prs'])):
+                        changes.append(candidate)
+                    current[item] = candidate
+                except errors:
+                    failures += 1
+            current[key] = cursor
+        except errors:
+            failures += 1
+    return current, changes, failures
 
 
 def save_observations(observations: dict) -> None:
     # Wake receipts only, never a worktree inventory. GitHub/session context owns closeout.
-    path = STATE / "dependency-wakes.json"
-    tmp = path.with_suffix(".tmp")
-    platform.file_target(tmp)
-    tmp.write_text(json.dumps(observations, sort_keys=True), encoding="utf-8")
-    platform.file_permissions(tmp)
-    os.replace(tmp, path)
+    custody.publish(STATE / 'dependency-wakes.json', observations)
 
 
 RUN_FIELDS = '''number state stateReason body
  labels(first:100){totalCount pageInfo{hasNextPage endCursor} nodes{name}}
- comments(last:20){totalCount pageInfo{hasNextPage hasPreviousPage endCursor} nodes{body url createdAt}}
+ comments(last:20){totalCount pageInfo{hasNextPage hasPreviousPage endCursor} nodes{body url createdAt author{login}}}
  blockedBy(first:100){totalCount pageInfo{hasNextPage endCursor} nodes{url}}
- closedByPullRequestsReferences(first:20){totalCount pageInfo{hasNextPage endCursor} nodes{url}}
+ closedByPullRequestsReferences(first:20){totalCount pageInfo{hasNextPage endCursor} nodes{url state isDraft mergedAt}}
  timelineItems(last:30,itemTypes:[LABELED_EVENT,UNLABELED_EVENT]){nodes{
  __typename ... on LabeledEvent{id createdAt label{name}} ... on UnlabeledEvent{id createdAt label{name}}
  } pageInfo{hasNextPage hasPreviousPage} totalCount}'''
@@ -1135,6 +1311,14 @@ def source_disposition(raw):
     epoch = ready[-1]['id'] if ready else None
     comments, all_comments = connection(raw.get('comments'))
     all_comments = all_comments and all(isinstance(c,dict) and all(isinstance(c.get(k),str)for k in ('body','url','createdAt'))for c in comments)
+    viewer = raw.get('_viewer')
+    if viewer:
+        # Other authors cannot release a hold or supply a worker link.
+        authored = [c for c in comments if isinstance(c, dict) and (c.get('author') or {}).get('login') == viewer]
+        if any(c not in authored and c.get('body', '').startswith(('Graph claimed —', 'Graph retirement'))
+               for c in comments):
+            all_comments = False
+        comments = authored
     claims = [c for c in comments if isinstance(c, dict) and isinstance(c.get('body'), str) and c['body'].startswith('Graph claimed —') and isinstance(c.get('url'), str) and isinstance(c.get('createdAt'),str)]
     claim = claims[-1] if claims else None
     claim_hash = hashlib.sha256(json.dumps({'body': claim['body'], 'url': claim['url']}, sort_keys=True).encode()).hexdigest() if claim else None
@@ -1147,9 +1331,20 @@ def source_disposition(raw):
     intended = declaration['refs'] if declaration['mode'] in {'references','none'} else legacy_links(raw,'Blocked by')[0]
     value['handoff_links'] = ref_names(intended or set()) if declaration['mode'] not in {'invalid','unknown'} and native['read_status']=='complete' and not (native_refs-set(intended or [])) else []
     lifecycle = set(names) & {'status:ready','status:in-progress','status:awaiting-merge','status:blocked'}
-    marker = next((c['body'].splitlines()[0] for c in reversed(comments) if isinstance(c,dict) and isinstance(c.get('body'),str) and c['body'].startswith(('Graph retirement pending','Graph retirement complete'))), None)
+    markers = [c['body'].splitlines()[0] for c in comments if isinstance(c,dict) and
+               isinstance(c.get('body'),str) and c['body'].startswith(('Graph retirement pending','Graph retirement complete'))]
+    marker = markers[-1] if markers else None
+    if marker and marker.startswith('Graph retirement complete') and (not all_comments or len(markers) > 1):
+        marker = 'Graph retirement pending'
+    if claim:
+        value['claim_author'] = claim.get('author')
+        value['delivery'] = delivery_modes([claim['body']])
     value['ready_recovery_chronology'] = retirement_ready_chronology(raw)
     value['retirement'] = 'complete' if marker and marker.startswith('Graph retirement complete') else 'pending' if marker else 'unknown'
+    prs, complete = connection(raw.get('closedByPullRequestsReferences'))
+    value['_delivery'] = reporting.observed_delivery(raw, comments, all_comments, claim, prs,
+        complete and all(isinstance(p, dict) and isinstance(p.get('url'), str) and PR_REF.fullmatch(p['url'])
+                         for p in prs) and len({p['url'] for p in prs}) == len(prs))
     if raw['state'] == 'CLOSED' and 'stateReason' in raw and raw.get('stateReason') in {None,'COMPLETED','NOT_PLANNED','REOPENED','DUPLICATE'}:
         value['disposition'] = 'closed'
     elif len(lifecycle) > 1:
@@ -1158,7 +1353,6 @@ def source_disposition(raw):
         worker = claim and re.search(r'\bworker(?:/session owner)?\s*:?\s+(/[A-Za-z0-9_/-]+)', claim['body'], re.I)
         value['disposition'] = 'claimed' if worker else 'uncertain_claim'
     elif lifecycle == {'status:awaiting-merge'}:
-        prs, complete = connection(raw.get('closedByPullRequestsReferences'))
         valid=prs and all(isinstance(p,dict) and isinstance(p.get('url'),str) and PR_REF.fullmatch(p['url'])for p in prs)
         value['disposition'] = 'awaiting_merge' if complete and valid else 'unknown_awaiting_merge'
     elif lifecycle == {'status:blocked'}:
@@ -1169,7 +1363,12 @@ def source_disposition(raw):
     elif lifecycle == {'status:ready'}:
         recent_claim = claim and (not ready or not isinstance(ready[-1].get('createdAt'),str) or claim['createdAt'] >= ready[-1]['createdAt'])
         value['disposition'] = 'uncertain_claim' if recent_claim else 'ready'
-        if not all_comments and not claim:
+        body = raw.get('body')
+        if not isinstance(body, str) or re.search(
+                r'(?im)^\s*(?:<!-- graph-hold -->|Founder hold:\s*active\b|#+\s+Research holding ticket\s*[—-]\s*NOT eligible for autonomous dispatch)', body
+        ) or set(names) & {'status:hold', 'schedule:recurring'}:
+            value['disposition'] = 'held'
+        if not all_comments:
             value['disposition'] = 'unknown_ready_ownership'
     elif 'status:ready' not in names:
         value['disposition'] = 'removed_from_eligible_scope'
@@ -1189,7 +1388,7 @@ def read_dispositions(refs):
             result[f'{repo}#{n}'] = {'disposition':'unknown_read_cap','ready_epoch':None,'labels':[],'related':[],'claim_fingerprint':None}
         owner, name = repo.split('/')
         aliases = ' '.join(f'i{n}:issue(number:{n}){{{RUN_FIELDS}}}' for n in ordered[:32])
-        query = 'query($owner:String!,$name:String!){repository(owner:$owner,name:$name){'+aliases+'}}'
+        query = 'query($owner:String!,$name:String!){viewer{login} repository(owner:$owner,name:$name){isArchived '+aliases+'}}'
         try:
             supported=True
             try:
@@ -1199,11 +1398,12 @@ def read_dispositions(refs):
                 query=query.replace('blockedBy(first:100){totalCount pageInfo{hasNextPage endCursor} nodes{url}}','')
                 data=dependency_query(query,owner=owner,name=name)
             repository = data.get('repository')
-            if not isinstance(repository, dict):
+            viewer = data['viewer']['login']
+            if not viewer or not isinstance(repository, dict) or repository.get('isArchived') is not False:
                 raise ValueError('Missing post-run repository')
             for n in ordered[:32]:
                 raw = repository.get(f'i{n}')
-                if isinstance(raw,dict):raw=dict(raw,_native_supported=supported)
+                if isinstance(raw,dict):raw=dict(raw,_native_supported=supported,_viewer=viewer)
                 result[f'{repo}#{n}'] = source_disposition(raw if isinstance(raw,dict) and raw.get('number')==n else None)
         except (OSError, subprocess.SubprocessError, ValueError, TypeError, KeyError, AttributeError):
             for n in ordered[:32]:
@@ -1213,53 +1413,66 @@ def read_dispositions(refs):
 
 def load_run_state():
     try:
-        if platform.platform_name() == 'windows' and (STATE / RUN_STATE).exists():
-            platform.check_private(STATE / RUN_STATE)
-        with (STATE / RUN_STATE).open('rb')as source:raw=source.read(2*1024*1024+1)
-        if len(raw) > 2 * 1024 * 1024:
-            raise ValueError('Disposition state cap')
-        state = json.loads(raw)
-        if not isinstance(state,dict) or state.get('version') != 1 or not {'version','issues','pending','hold'} <= set(state) or not isinstance(state.get('issues'),dict):
-            raise ValueError('Invalid disposition state')
-        if state['pending'] is not None and (not isinstance(state['pending'],dict) or not isinstance(state['pending'].get('issues'),list) or not isinstance(state['pending'].get('repositories'),list)):
-            raise ValueError('Invalid pending source scope')
-        if state['hold'] is not None and (not isinstance(state['hold'],dict) or not isinstance(state['hold'].get('reason'),str) or not isinstance(state['hold'].get('next_action'),str)):
-            raise ValueError('Invalid ownership hold')
-        for key,record in state['issues'].items():
-            if not reference(key) or not isinstance(record,dict) or not isinstance(record.get('observation'),dict) or not isinstance(record['observation'].get('disposition'),str) or not isinstance(record.get('next_action'),str) or not isinstance(record.get('last_checked'),str):
-                raise ValueError('Invalid scoped source record')
-        return state
+        return custody.validate(custody.read(STATE / RUN_STATE), reference)
     except FileNotFoundError:
-        return {'version':1,'issues':{},'pending':None,'hold':None}
-    except (OSError, ValueError, RuntimeError):
-        return {'version':1,'issues':{},'pending':None,'hold':{'reason':'unreadable_prior_effects','next_action':'Graph must inspect prior native session and actual GitHub effects before repairing the local diagnostic; do not blindly reset/replay.'},'unreadable':True}
+        return {'version': custody.VERSION, 'issues': {}, 'pending': None, 'hold': None}
+    except (OSError, ValueError, RuntimeError, RecursionError):
+        return {'version': custody.VERSION, 'issues': {}, 'pending': None, 'unreadable': True,
+                'hold': {'reason': 'unreadable_prior_effects',
+                         'next_action': 'Preserve the original profile. Verify its version and ownership before repair.'}}
 
 
 def save_run_state(state):
     if state.get('unreadable'):
         return
-    encoded = json.dumps(state,sort_keys=True)
-    if len(encoded)>2*1024*1024:
-        raise RuntimeError('Run disposition diagnostics exceed bounded storage; preserve prior effects and inspect Graph status')
-    path = STATE / RUN_STATE
-    tmp = path.with_suffix('.tmp')
-    platform.file_target(tmp)
-    with tmp.open('w') as output:
-        platform.file_permissions(tmp)
-        output.write(encoded)
-    os.replace(tmp,path)
+    # Keep the same path. A v1-only reader must see an unsupported version,
+    # never an empty profile or a silently ignored new obligation.
+    state['version'] = custody.VERSION
+    custody.validate(state, reference)
+    # Optional history must never displace custody or prevent a durable admission.
+    history = state.get('admission_history')
+    if history:
+        size = len(json.dumps(state, allow_nan=False).encode())
+        while history and size > custody.record_limit(STATE / RUN_STATE):
+            size -= len(json.dumps(history.pop(0)).encode()) + (2 if history else 0)
+        if not history:
+            del state['admission_history']
+    custody.publish(STATE / RUN_STATE, state)
+
+
+def rollback():
+    """Only an empty, drained profile can be projected back to a v1 reader."""
+    platform.prepare_state(STATE)
+    with platform.open_lock(STATE / 'watcher.lock') as lock:
+        platform.lock_exclusive(lock)
+        state = load_run_state()
+        if (state.get('unreadable') or state.get('pending') or state.get('hold') or state['issues']
+                or custody.excluded(state) or (state.get('source_activation') or {}).get('pending_reconciliation')
+                or state.get('last_run') or platform.native_journal(ROOT, STATE).exists()
+                or (STATE / 'coordinator.jsonl').exists() or (STATE / 'worker-links').exists()
+                or (STATE / 'dependency-wakes.json').exists()):
+            raise RuntimeError('Existing work or evidence. Roll back only to a compatible reader with this profile intact.')
+        if state['version'] != custody.VERSION or not (STATE / RUN_STATE).exists():
+            raise RuntimeError('No current recovery state to roll back')
+        if set(state) - {'version', 'issues', 'pending', 'hold', 'recovery_checks', 'recovery_refs'}:
+            raise RuntimeError('Additional evidence requires a compatible reader')
+        custody.publish(STATE / RUN_STATE, dict(state, version=1))
+        print('Empty recovery state now uses v1. Enrollment and other profile files are unchanged.')
 
 
 def native_session():
     try:
-        if platform.platform_name() == 'windows':
-            platform.check_private(STATE / 'coordinator.jsonl')
-        with (STATE/'coordinator.jsonl').open() as source:
+        with platform.private_read(STATE / 'coordinator.jsonl', limit=2**63-1) as source:
+            session = None
             for line in source.read(65536).splitlines():
                 try:row=json.loads(line)
                 except ValueError:continue
                 value=row.get('thread_id') if isinstance(row,dict) and row.get('type')=='thread.started' else None
-                if isinstance(value,str) and re.fullmatch(r'[A-Za-z0-9_-]{8,128}',value):return value
+                if isinstance(value, str) and re.fullmatch(r'[A-Za-z0-9_-]{8,128}', value):
+                    if session and session != value:
+                        return None
+                    session = value
+            return session
     except (OSError,ValueError,AttributeError,RuntimeError):
         return None
 
@@ -1271,26 +1484,24 @@ def journal_checkpoint():
         return {'inode':info.st_ino,'offset':info.st_size}
     except FileNotFoundError:
         return {'inode':None,'offset':0}
-    except OSError:
-        if platform.platform_name() == 'windows':
-            raise  # Denied history is not an empty pre-launch checkpoint.
-        return {'inode':None,'offset':0}
 
 
-def ownership_hold(session, previous=None, repositories=None, checkpoint=None):
+def ownership_hold(session, previous=None, repositories=None, checkpoint=None, *, state=None, proof=None):
     """Existing native hooks supply possible active ownership, never task success."""
     if not session:
         return previous
     active=set((previous or {}).get('agents',[]))
+    calls = dict((previous or {}).get('calls', {}))
+    started = set((previous or {}).get('started', active))
+    stopped = set((previous or {}).get('stopped', []))
+    proof = proof or (previous or {}).get('proof')
     cursor=(previous or {}).get('journal_cursor') or checkpoint or {'inode':None,'offset':0}
     incomplete=False
     lost=(previous or {}).get('history_lost',False)
     try:
         journal_path = platform.native_journal(ROOT, STATE)
-        if platform.platform_name() == 'windows':
-            platform.check_private(journal_path.parent, directory=True)
-            platform.check_private(journal_path)
-        with journal_path.open('rb') as journal:
+        platform.check_private(journal_path)
+        with platform.private_read(journal_path, limit=2**63-1) as journal:
             info=os.fstat(journal.fileno());size=info.st_size
             if cursor.get('inode') not in (None,info.st_ino) or size<cursor.get('offset',0):
                 lost=True;cursor={'inode':info.st_ino,'offset':0}
@@ -1310,13 +1521,39 @@ def ownership_hold(session, previous=None, repositories=None, checkpoint=None):
                 if row.get('session_id')!=session:continue
                 if row.get('event') in {'subagent_started','subagent_stopped'} and (not isinstance(agent,str) or not re.fullmatch(r'[A-Za-z0-9_-]{8,128}',agent)):
                     lost=True;continue
-                if row.get('event')=='subagent_started':active.add(agent)
-                elif row.get('event')=='subagent_stopped':active.discard(agent)
+                event = row.get('event')
+                if event == 'subagent_started':
+                    active.add(agent)
+                    started.add(agent)
+                    stopped.discard(agent)
+                elif event == 'subagent_stopped':
+                    active.discard(agent)
+                    stopped.add(agent)
+                elif event in ('spawn_attempted', 'spawned'):
+                    # Bind only by native call digest. Names and timestamps
+                    # never identify a process or establish that it started.
+                    call = row.get('call_digest') or f'legacy-{len(calls)}'
+                    if not isinstance(call, str):
+                        lost = True
+                        continue
+                    info = calls.setdefault(call, {})
+                    if info.get(event) or (event == 'spawn_attempted' and info.get('spawned')):
+                        lost = True
+                        continue
+                    ref = reference(row.get('source_issue'))
+                    if ref:
+                        key = f'{ref[0]}#{ref[1]}'
+                        if info.setdefault('issue', key) != key:
+                            lost = True
+                    info[event] = True
+                    if event == 'spawned' and isinstance(agent, str) and agent:
+                        info['agent'] = agent
     except (OSError, ValueError, RuntimeError):
-        incomplete=platform.platform_name() == 'windows' or bool(active or cursor.get('inode'))
+        incomplete = True
     # Reuse the existing native worker-link receipt contract. A fresh exact
     # claim match scopes ownership; it does not assert the worker is alive/done.
     receipts={}
+    mapped = {}
     directory=STATE/'worker-links'
     try:
         meta=directory.lstat()
@@ -1331,6 +1568,8 @@ def ownership_hold(session, previous=None, repositories=None, checkpoint=None):
                 with platform.private_read(path, 16384) as file:receipt=json.load(file)
                 agent=receipt.get('threadId')
                 if set(receipt)=={'version','repository','number','threadId','claim'} and receipt.get('version')==1 and agent in active and isinstance(receipt.get('repository'),str) and REPO.fullmatch(receipt['repository']) and receipt['repository'].lower() in {r.lower()for r in repositories or []} and type(receipt.get('number'))is int and receipt['number']>0:
+                    if agent in receipts:
+                        lost = True
                     receipts[agent]=receipt
             except (OSError,ValueError,TypeError,AttributeError,RuntimeError):pass
     except (OSError,ValueError,RuntimeError):pass
@@ -1341,16 +1580,48 @@ def ownership_hold(session, previous=None, repositories=None, checkpoint=None):
             claims=value.get('_claims',[])
             current={'body':claims[-1]['body'],'url':claims[-1]['url']}if claims else None
             if set(value.get('labels',[])) & {'status:ready','status:blocked','status:awaiting-merge'}:continue
-            if 'status:in-progress'in value.get('labels',[]) and receipt.get('claim')==current:
-                active.discard(agent)
+            if current and 'status:in-progress'in value.get('labels',[]) and receipt.get('claim')==current:
+                mapped[agent] = f"{receipt['repository'].lower()}#{receipt['number']}"
+    if state is not None and not incomplete and not lost:
+        for info in calls.values():
+            if info.get('agent') in active and info.get('issue'):
+                if mapped.setdefault(info['agent'], info['issue']) != info['issue']:
+                    lost = True
+    if state is not None and not incomplete and not lost:
+        if custody.lifetime(proof) == 'absent':
+            # The native workers run inside this exact coordinator process.
+            # This does not prove publication or authorize source removal.
+            active.clear()
+        # Keep the exact scoped check after the broader ownership hold lifts.
+        for agent, key in mapped.items():
+            active.discard(agent)
+            if not any(info.get('agent') == agent and info.get('issue') == key for info in calls.values()):
+                calls['receipt-' + agent] = {'agent': agent, 'issue': key}
+        for call, item in calls.items():
+            key = item.get('issue')
+            if not key:
+                continue
+            agent = item.get('agent')
+            kind = ('worker_stopped' if agent in stopped and agent in started else
+                    'worker_started' if agent in started else
+                    'spawn_returned' if item.get('spawned') else 'spawn_uncertain')
+            check = dict(kind=kind, session=session, call=call, issues=[key],
+                         verify_exit=True, proof=proof, agents=[agent] if agent else [])
+            checks = state.setdefault('recovery_checks', [])
+            if not any((r.get('session'), r.get('call')) == (session, call) for r in checks):
+                checks.append(check)
+        state['worker_evidence'] = {'attempts': sum(bool(c.get('spawn_attempted')) for c in calls.values()),
+                                    'returns': sum(bool(c.get('spawned')) for c in calls.values()),
+                                    'starts': len(started), 'stops': len(stopped)}
     return {'reason':'native_worker_history_incomplete'if incomplete or lost else'unmapped_native_worker_ownership','session':session,'agents':sorted(active),'journal_cursor':cursor,'history_lost':lost,
+            'calls': calls, 'started': sorted(started), 'stopped': sorted(stopped), 'proof': proof,
             'next_action':'Graph must reconcile/resume the existing native session and worker claims; preserve workers. Complete hook reads plus matching stop/verified claim scope can resolve this ownership hold, not product correctness. If history was lost, verify actual native ownership/effects before repairing the local diagnostic.'} if active or incomplete or lost else None
 
 
 def local_ownership_hold():
     # Reuse shared journal semantics; no receipt/GitHub queries during CLI control.
     state = load_run_state()
-    if state.get('pending'):
+    if state.get('pending') or state.get('recovery_checks') or state.get('recovery_refs'):
         return 'Prior coordinator effects await shared-engine reconciliation'
     if state.get('hold') and not state['hold'].get('session'):
         return state['hold']['reason']  # A readable newer journal is not reconciliation of an unknown prior launch.
@@ -1384,30 +1655,82 @@ def unresolved_record(key, observed, pending, parent=None):
     return {'issue':key,'observation':clean_source(observed),'ready_epoch':observed.get('ready_epoch') or pending.get('before',{}).get(key,{}).get('ready_epoch'),
             'quarantined':True,
             'last_checked':time.strftime('%Y-%m-%dT%H:%M:%SZ',time.gmtime()),'exit_status':pending.get('exit_status'),
-            'coordinator_session':native_session(),'parent_scope':parent,
+            'coordinator_session':pending.get('native_thread_id'),'parent_scope':parent,
             'next_action':'Graph: reread actual issue/claim/child effects and native ownership; resume existing work or apply the normal concrete GitHub lifecycle. A new verified ready-label epoch permits reconsideration; timestamps, comments, restart and graph start do not.'}
 
 
-def reconcile_run(state, pending, repositories=None):
+def refused_before_session(pending, proof):
+    """Classify one known native refusal. This never releases a hold."""
+    try:
+        if (pending.get('exit_status') != 1 or pending.get('launch_error')
+                or pending.get('native_thread_id') or custody.lifetime(proof) != 'absent'
+                or pending.get('journal_checkpoint') != journal_checkpoint()):
+            return False
+        with platform.private_read(STATE / 'coordinator.jsonl', 4096) as log:
+            return log.read().splitlines() == [
+                b'Not inside a trusted directory and --skip-git-repo-check was not specified.']
+    except (OSError, ValueError, RuntimeError):
+        return False
+
+
+def reconcile_run(state, pending, repositories, held=()):
+    proof = pending.get('process') or custody.legacy_proof(STATE, 'admission', pending.get('admission_id'))
+    if (state.get('hold') or {}).get('reason') == 'native_pre_session_refusal':
+        return
+    if pending.get('pre_launch_failure'):
+        reporting.remember(state, pending, {})
+        state['pending'] = None
+        state['last_launch_error'] = 'before_process_creation'
+        save_run_state(state)
+        return
+    if pending.get('admission_id') and pending.get('exit_status') is None:
+        if custody.lifetime(proof) != 'absent':
+            # Preserve the complete pending admission, including its journal
+            # checkpoint. Never overwrite its log while its owner may survive.
+            return
+    session = native_session()
+    if session == pending.get('prior_session') or 'prior_session' not in pending:
+        session = None
+    if session:
+        pending['native_thread_id'] = session
+    elif not state.get('hold') and refused_before_session(pending, proof):
+        state['hold'] = {'reason': 'native_pre_session_refusal',
+                         'next_action': 'Preserve the admission, client log and journal. Reconcile prior effects '
+                                        'with the operator and verify Git context before any recovery.'}
+        save_run_state(state)
+        return
     refs=pending['issues']
-    repositories=enrolled() if repositories is None else repositories
     scope={r.lower()for r in repositories}
     current=[key for key in refs if reference(key) and reference(key)[0]in scope]
-    observed=read_dispositions(current)
+    # Keep unrelated activation and retirement batches from exhausting the
+    # per-repository read cap before the fresh claims have been checked.
+    fresh = set(pending.get('ready_issues', [])) & set(current)
+    observed = read_dispositions(fresh) if fresh else {}
+    observed.update(read_dispositions(set(current) - fresh))
     for key in set(refs)-set(current):
-        observed[key]={'disposition':'removed_from_eligible_scope','ready_epoch':None,'labels':[],'related':[],'claim_fingerprint':None}
+        if reference(key) and reference(key)[0] in held:
+            # Identity failure is not a revocation. Retain any original evidence.
+            value = pending.get('before', {}).get(key, {})
+            observed[key] = dict(value, disposition='unknown_identity')
+            continue
+        observed[key]={'disposition':'unknown_identity','ready_epoch':None,'labels':[],'related':[],'claim_fingerprint':None}
     resolved={'claimed','awaiting_merge','blocked','closed','removed_from_eligible_scope'}
     ready_scope=set(pending.get('ready_issues',refs))
     fields=('disposition','labels','claim_fingerprint','related','handoff_links')
     effects={key for key,value in observed.items() if key in ready_scope and not value['disposition'].startswith('unknown') and
              any(value.get(field)!=pending.get('before',{}).get(key,{}).get(field) for field in fields)}
     for key,value in observed.items():
-        retirement_pending = key in pending.get('retirements',[]) and value.get('retirement')!='complete'
+        if value['disposition'] == 'unknown_identity' and key in state['issues']:
+            state['issues'][key]['quarantined'] = True
+            continue
+        retirement_pending = (key in pending.get('retirements', []) or value.get('retirement') == 'pending'
+                              or state['issues'].get(key, {}).get('observation', {}).get('disposition')
+                              == 'retirement_handoff_unresolved') and value.get('retirement') != 'complete'
         if retirement_pending:
             value = dict(value,disposition='retirement_handoff_unresolved')
         if value['disposition'] in resolved:
             state['issues'].pop(key,None)
-        elif effects and key in ready_scope and key not in effects and value['disposition']=='ready' and pending.get('before',{}).get(key,{}).get('disposition')=='ready' and not state['issues'].get(key,{}).get('independent_reconsideration_used'):
+        elif pending.get('exit_status') == 0 and effects and key in ready_scope and key not in effects and value['disposition']=='ready' and pending.get('before',{}).get(key,{}).get('disposition')=='ready' and not state['issues'].get(key,{}).get('independent_reconsideration_used'):
             # Actual effects narrow this run to another scope. Do not quarantine
             # untouched unassigned B/C merely because A partially failed.
             record=unresolved_record(key,value,pending)
@@ -1415,52 +1738,153 @@ def reconcile_run(state, pending, repositories=None):
                           next_action='Unassigned ready source had no effects while another scope changed. One normal independent consideration remains; this is not product completion or a retry timer.')
             state['issues'][key]=record
         else:
-            state['issues'][key]=unresolved_record(key,value,pending)
+            previous = state['issues'].get(key, {})
+            record = {**previous, **unresolved_record(key,value,pending,previous.get('parent_scope'))}
+            remember_claim(record, previous.get('observation', {}))
+            remember_claim(record, pending.get('before', {}).get(key, {}))
+            remember_claim(record, value)
+            state['issues'][key] = record
     # A linked new ready child is not completion of an unresolved parent transition.
-    related={ref:key for key,value in observed.items() if value['disposition'] not in resolved for ref in value.get('related',[]) if ref not in observed and reference(ref) and reference(ref)[0] in scope}
+    related={ref:key for key,value in observed.items() if value['disposition'] not in resolved for ref in value.get('related',[]) if ref not in observed and ref not in state['issues'] and reference(ref) and reference(ref)[0] in scope}
     if related:
-        for key,value in read_dispositions(list(related)[:32]).items():
-            if value['disposition']=='ready':state['issues'][key]=unresolved_record(key,value,pending,related[key])
-    session=native_session()
-    if platform.platform_name() == 'windows' and not session:
-        state['hold']={'reason':'native_session_identity_unverified',
-                       'next_action':'Reconcile the prior native launch/session, protected log and worker claims before repairing this hold; no verified session identity or worker absence is established.'}
-    if session and session!=pending.get('prior_session'):
-        state['hold']=ownership_hold(session,repositories=repositories,checkpoint=pending.get('journal_checkpoint'))
-    state['last_run']={'exit_status':pending.get('exit_status'),'session':session,'observed_dispositions':{k:v['disposition']for k,v in observed.items()},'product_correctness':'not_judged', 'launch_error':pending.get('launch_error')}
+        extra = read_dispositions(sorted(related)[:custody.BATCH])
+        for key, parent in related.items():
+            value = extra.get(key, {'disposition': 'unknown_read_cap'})
+            if value['disposition'] not in resolved and key not in state['issues']:
+                state['issues'][key] = unresolved_record(key, value, pending, parent)
+    if (platform.platform_name() == 'windows' or proof) and not session and not pending.get('pre_launch_failure'):
+        state['hold'] = {'reason': 'native_session_identity_unverified',
+                         'next_action': 'Reconcile prior launch and protected log. Never infer ownership from a prior session.'}
+    # Never reuse an older run's worker counts when a journal is incomplete.
+    state.pop('worker_evidence', None)
+    if session and not state.get('hold'):
+        state['hold'] = ownership_hold(session, repositories=repositories, checkpoint=pending.get('journal_checkpoint'),
+                                       state=state, proof=proof)
+    # Never lose a published claim just because native attribution was
+    # unavailable (including a name-only return), or a source read failed.
+    for key in ready_scope:
+        value = observed.get(key, {})
+        unread = value.get('disposition', 'unknown').startswith('unknown')
+        changed = value.get('claim_fingerprint') and value.get('claim_fingerprint') != pending.get('before', {}).get(key, {}).get('claim_fingerprint')
+        if key not in custody.waiting(state) and (unread or changed):
+            state.setdefault('recovery_checks', []).append({
+                'kind': 'claim_without_launch_evidence' if changed else 'unavailable_read',
+                'issues': [key], 'session': session, 'proof': proof, 'verify_exit': bool(changed or proof)})
+    # An admission for diagnosis is consumed only once its source effects
+    # have been read. Unavailable reads stay separate from fresh eligibility.
+    resumed = set(pending.get('recovery_issues', []))
+    if resumed:
+        for key in resumed:
+            if observed.get(key, {}).get('disposition', 'unknown').startswith('unknown'):
+                state.setdefault('recovery_checks', []).append({'kind': 'revalidate', 'issues': [key]})
+        state['recovery_refs'] = sorted(set(state.get('recovery_refs', [])) - resumed)
+    for item in state.get('recovery_checks', []):
+        for key in item['issues']:
+            first = pending.get('before', {}).get(key, {})
+            latest = observed.get(key, {})
+            remember_claim(item, first if first.get('claim_fingerprint') else latest)
+    reporting.remember(state, pending, observed, state.get('worker_evidence'))
+    state['last_run'] = {'exit_status': pending.get('exit_status'), 'session': session,
+                         'observed_dispositions': {k: v['disposition'] for k, v in observed.items()},
+                         'product_correctness': 'not_judged', 'launch_error': pending.get('launch_error'),
+                         'admission_id': pending.get('admission_id'), 'process': proof,
+                         'profile': pending.get('profile')}
     if pending.get('source_activation'):
         state['source_activation'] = pending['source_activation']
+    if pending.get('wake_receipts') is not None:
+        state['acknowledged'] = pending['wake_receipts']
     state['pending']=None
     save_run_state(state)
     print('Post-run source disposition: '+json.dumps(state['last_run'],sort_keys=True),flush=True)
 
 
-def refresh_run_state(state, repos):
-    recovery=False
+def remember_claim(record, value):
+    if value.get('claim_fingerprint') and not record.get('original_claim'):
+        record['original_claim'] = {k: value[k] for k in ('claim_fingerprint', 'claim_author', 'delivery') if k in value}
+
+
+def reconcile_checks(state, observed):
+    """Exit and a current source read are independent gates. Never infer either."""
+    remaining = []
+    resume = set(state.get('recovery_refs', []))
+    for check in state.get('recovery_checks', []):
+        pending = []
+        for key in check['issues']:
+            value = observed.get(key)
+            if value is None or value['disposition'].startswith('unknown'):
+                pending.append(key)
+                continue
+            remember_claim(check, value)
+            if check.get('verify_exit'):
+                proof = check.get('proof') or custody.legacy_proof(STATE, 'session', check.get('session'))
+                if custody.lifetime(proof) != 'absent':
+                    pending.append(key)
+                    continue
+            entry = dict(check, issues=[key])
+            history = state.setdefault('recovered', [])
+            if entry not in history:
+                history.append(entry)
+                del history[:-128]
+            if value['disposition'] not in {'closed', 'blocked', 'awaiting_merge', 'removed_from_eligible_scope', 'held'}:
+                resume.add(key)
+        if pending:
+            remaining.append(dict(check, issues=pending))
+    if state.get('recovery_checks'):
+        state['recovery_checks'] = remaining
+    if resume:
+        state['recovery_refs'] = sorted(resume)
+
+
+def request_reconciliation(state, key):
+    previous = state['issues'].pop(key)
+    state.setdefault('recovered', []).append({'kind': 'ready_transition', 'issues': [key],
+                                              'original_claim': previous.get('original_claim'),
+                                              'prior_scope': previous})
+    state['recovery_refs'] = sorted(set(state.get('recovery_refs', [])) | {key})
+
+
+def refresh_run_state(state, repos, held=()):
+    if state.get('unreadable'):
+        return False
+    recovery = False
     if state.get('pending'):
-        reconcile_run(state,state['pending'],repos)
-    hold=state.get('hold')
+        reconcile_run(state, state['pending'], repos, held)
+        if state.get('pending'):
+            return False
+    hold = state.get('hold')
     if hold and hold.get('session'):
-        state['hold']=ownership_hold(hold['session'],hold,repos)
-        recovery=state['hold'] is None
-    for key in list(state['issues']):
-        if reference(key)[0] not in {r.lower()for r in repos}:state['issues'].pop(key,None)
-    keys=list(state['issues'])
+        state['hold'] = ownership_hold(hold['session'], hold, repos, state=state)
+        recovery = state['hold'] is None
+    scope = {r.lower() for r in repos}
+    # Preserve revoked and temporarily unavailable scopes offline. Revocation
+    # changes discovery only. Re-enrollment does not create a clean slate.
+    candidates = {key for key in set(state['issues']) | custody.waiting(state)
+                  if reference(key)[0] in scope}
+    keys = custody.rotate(candidates, state.get('read_after', ''))
     if keys:
-        observed=read_dispositions(keys)
+        state['read_after'] = keys[-1]
+        observed = read_dispositions(keys)
+        if not state.get('hold'):
+            reconcile_checks(state, observed)
         for key,value in observed.items():
+            if key not in state['issues'] or value['disposition'] == 'unknown_read_cap':
+                continue
             old=state['issues'][key]
+            remember_claim(old, old['observation'])
+            remember_claim(old, value)
             old['last_checked']=time.strftime('%Y-%m-%dT%H:%M:%SZ',time.gmtime())
-            if reference(key)[0] not in {r.lower()for r in repos}:
-                state['issues'].pop(key,None);continue
             disposition=value['disposition']
             if disposition!='ready' and not old.get('quarantined',True):
                 old['quarantined']=True
                 old['next_action']=unresolved_record(key,value,{'exit_status':old.get('exit_status')})['next_action']
             old_kind=old['observation']['disposition']
             parent=observed.get(old.get('parent_scope'),{})
-            if disposition=='ready' and parent.get('disposition')=='blocked' and key in parent.get('handoff_links',[]):
-                state['issues'].pop(key,None);recovery=True
+            if key in custody.waiting(state):
+                old['quarantined'] = True
+                continue
+            if disposition=='ready' and parent.get('disposition')=='blocked' and key in parent.get('handoff_links',[]) and not state.get('hold'):
+                request_reconciliation(state, key)
+                recovery=True
             elif (disposition=='ready' and value.get('ready_epoch')
                   and ((old.get('ready_epoch') is not None and value['ready_epoch']!=old['ready_epoch'])
                        or (old.get('ready_epoch') is None and old_kind=='retirement_handoff_unresolved'
@@ -1470,10 +1894,10 @@ def refresh_run_state(state, repos):
                 # A fresh ready transition requests native reconciliation of the
                 # existing claim/source, even while retirement remains pending.
                 # It neither disposes source nor proves an old worker has exited.
-                state['issues'].pop(key,None);recovery=True
+                request_reconciliation(state, key)
+                recovery=True
             elif old_kind=='retirement_handoff_unresolved' and value.get('retirement')!='complete':
-                value['disposition']='retirement_handoff_unresolved'
-                old['observation']=clean_source(value)
+                old['observation'] = dict(clean_source(value), disposition='retirement_handoff_unresolved')
                 if old.get('ready_epoch') is None:
                     old['next_action'] = ('Graph: reconcile the existing claim/source and native ownership; '
                         'missing ready baseline requires complete comments and label history proving a ready event '
@@ -1482,7 +1906,7 @@ def refresh_run_state(state, repos):
                         + '. Preserve source and unresolved effects; a wake does not prove worker exit or source retirement.')
             elif old.get('parent_scope') and old['parent_scope'] in state['issues']:
                 old['observation']=clean_source(value)
-            elif disposition in {'claimed','awaiting_merge','blocked','closed','removed_from_eligible_scope'}:
+            elif disposition in {'awaiting_merge','blocked','closed','removed_from_eligible_scope'}:
                 state['issues'].pop(key,None)
             else:
                 old['observation']=clean_source(value)
@@ -1553,6 +1977,8 @@ def compact_status(state, source):
     elif state.get('pending'):
         status_line('Dispatch: HOLD — previous coordinator effects await reconciliation')
         status_line('Next: reconcile previous coordinator effects; preserve assignments.')
+    elif source['status'] != 'verified':
+        status_line('Dispatch: source unverified or watcher stopped')
     else:
         status_line('Dispatch: no hold recorded')
     if source['status'] != 'verified':
@@ -1574,6 +2000,7 @@ def compact_status(state, source):
     if parts:
         recovery += ' · ' + ' / '.join(parts)
     status_line(recovery)
+    status_line(f'Worker checks: {len(custody.waiting(state))} · graph status --issue OWNER/REPO#N')
     status_line('Details: graph status --details · source: graph version --json')
 
 
@@ -1591,12 +2018,14 @@ def status_report():
               'limits': 'Local historical diagnostics only; scoped records are not queue totals. '
                         'File timestamps do not prove observation time, elapsed runtime or liveness.'}
     try:
-        with platform.private_read(STATE / RUN_STATE, limit=2 * 1024 * 1024) as file:
-            state = json.loads(file.read(2 * 1024 * 1024 + 1))
+        state = custody.read(STATE / RUN_STATE)
         if (not isinstance(state, dict) or type(state.get('version')) is not int
-                or state['version'] != 1 or not isinstance(state.get('issues'), dict)
+                or state['version'] not in (1, custody.VERSION) or not isinstance(state.get('issues'), dict)
                 or not {'pending', 'hold'} <= state.keys()):
             raise ValueError('Invalid receipt')
+        custody.validate(state, reference)
+        report['dispatch'] = custody.dispatch(state, STOP_REQUEST)
+        report['worker_checks'] = len(custody.waiting(state))
         fresh, stale, blocked = 0, 0, 0
         now = time.time()
         for key, record in state['issues'].items():
@@ -1653,12 +2082,7 @@ def run_status(details=False, as_json=False):
           f"dirty={evidence.get('dirty', 'unknown')}; runningDirty={evidence.get('runningDirty', 'unknown')}; "
           f"runtimeMatches={evidence.get('runtimeMatches', 'unknown')}")
     print('Graph revisions: '+ '; '.join(f"{label}={evidence.get(key, 'unknown')}" for label,key in
-          (('installed','installed'), ('running','running'), ('origin/main','localRef'))))
-    print(f"Graph remote main (cached observation, not a live read): {evidence.get('remote', 'unknown')}; "
-          f"observedAt={evidence.get('remoteAt', 'unknown')}; relation={evidence.get('relation', 'unknown')}; "
-          f"comparedInstalled={evidence.get('comparedInstalled', 'unknown')}")
-    if evidence.get('remoteError'):
-        print('Graph last remote check failed: '+evidence['remoteError'])
+          (('installed','installed'), ('running','running'))))
     if source['status'] == 'unverified':
         print('Graph source activation unverified: '+source['diagnostic'])
         print(source['next_action'])
@@ -1687,18 +2111,32 @@ def run_status(details=False, as_json=False):
         if record['next_action'] not in actions:
             print(record['next_action'])
             actions.add(record['next_action'])
+    print(f'Graph worker checks: {len(custody.waiting(state))}. Inspect with graph status --issue OWNER/REPO#N')
     print(f"Graph full recovery details: {(STATE / RUN_STATE).absolute()} (all records preserved; status is read-only)")
 
 
 def coordinator_prompt(repos: list[str], changes: list[dict] | None = None,
                        retirements: list[dict] | None = None, run_context: dict | None = None) -> str:
     names = "\n".join(f"- {repo}" for repo in repos)
+    routing = (
+        "The inference_profile in the run context is pinned. Inherit its provider, model, and effort "
+        "in all native workers without overrides. Never change approvals, authentication or provider. "
+        "Use queue --dispatch-only before new claims and spawns. Require pending for this admitted "
+        "coordinator. On any other result preserve custody and request host-side reconciliation. "
+        "A configured external authority must separately "
+        "approve protected operations. Unavailable or failed integration never grants approval. "
+        if (run_context or {}).get('inference_profile') else
+        "Choose model and reasoning effort using the Markdown policies. "
+    )
     return (
-        "You are the Graph Community engineering coordinator. Read AGENTS.md; "
-        "use the effective library paths below for its linked policies before assigning work.\n\n"
-        + library_instructions(ROOT, Path(os.environ.get(
+        "You are the Graph Community engineering coordinator. Read AGENTS.md and run "
+        "python3 watcher.py library --core before selection and after context loss. "
+        "Read relevant topics with library --read POLICY#topic. Use library --packet "
+        "ISSUE_URL DELIVERY PLAYBOOK [SKILL ...] for each private native assignment. "
+        "Do not load a missing or replaced original. Follow the effective paths below.\n\n"
+        + methods.instructions(ROOT, Path(os.environ.get(
             "VEZRYN_GRAPH_LIBRARY", str(CONFIG.parent / "library"))).expanduser()) + "\n"
-        "Watcher scope — these are ALL currently enrolled repositories:\n"
+        "Watcher scope — only these enrollments passed live identity checks. Before claiming, recheck the target in queue --json for verified identity and current enrollment:\n"
         f"{names}\n\n"
         "Dependency reconciliation candidates (observations, not proof of delivery):\n"
         + json.dumps(changes or [], sort_keys=True) + "\n"
@@ -1722,12 +2160,12 @@ def coordinator_prompt(repos: list[str], changes: list[dict] | None = None,
         "or ambiguous in-flight ownership; record one actionable diagnostic only when evidence changes. "
         "When all next-step gates are satisfied, write one concise evidence comment and clear blocked "
         "and stale reason labels. Resume a verified existing assignment/claim with its exact preserved "
-        "source and one accountable owner; update its original claim rather than create a competing "
+        "source and one accountable owner; keep its original claim immutable, use a separate comment and never create a competing "
         "claim, duplicate specialist work or reset completed progress. Otherwise restore ready for "
         "normal selection. This recovery needs no founder relabeling or routine approval.\n\n"
 
         "Retirement reconciliation candidates (observations, never deletion authority):\n"
-        + json.dumps(retirements or [], sort_keys=True) + "\n"
+        + json.dumps([{'issue': row['issue']} for row in retirements or []], sort_keys=True) + "\n"
         "Before selection and exit, reconcile these and known worker closeouts using ISSUE_LIFECYCLE.md "
         "and the effective worktree-retirement playbook. Read original claims/handoffs and live PR/issue "
         "outcomes; prove exact repository/branch/worktree ownership, worker/process inactivity, no dependent "
@@ -1738,7 +2176,14 @@ def coordinator_prompt(repos: list[str], changes: list[dict] | None = None,
 
         "Post-run recovery context (source facts, not product-success judgments):\n"
         + json.dumps(run_context or {}, sort_keys=True) + "\n"
-        "Respect scoped unresolved issues and preserve surviving workers. Do not blindly replay "
+        "The prompt omits unrelated history. Before any claim check queue --json for exclusions "
+        "and status --issue OWNER/REPO#N for prior custody. Never claim a quarantined scope. "
+        "Respect scoped unresolved issues and preserve surviving workers. Defer awaiting_worker_reads "
+        "entirely. recovery_only scopes require native and source reconciliation under the original "
+        "claim. Preserve draft-only and staged terms. Verify the actual PR, base, head, checks and "
+        "delivery gate. A missing publication response requires remote readback. Never promote a draft. "
+        "Check queue --dispatch-only before each new claim or unrelated launch, drain on a stop. "
+        "Do not blindly replay "
         "issue creation, dispatch, merges or cleanup. Reconcile actual parent/child claims and effects "
         "through existing native session/GitHub recovery before new work in those scopes. "
         "Unrelated safely independent ready candidates remain useful; no founder approval is needed "
@@ -1749,8 +2194,9 @@ def coordinator_prompt(repos: list[str], changes: list[dict] | None = None,
         "or wrong-repository tickets, even when they carry the ready label. "
         "You can read other GitHub issues for dependency context only. "
         "Use your native GitHub tools/gh CLI to inspect the COMPLETE issues, labels, "
-        "related PRs and dependencies. YOU choose priority, model and reasoning effort, "
-        "one playbook and relevant skills according to the Markdown policies. "
+        "related PRs and dependencies. Choose priority, one playbook and relevant skills. "
+        + routing +
+        "Verify native spawn_agent availability before claiming. No shell worker fallback. "
         "Claim each worker issue in GitHub with status:in-progress and a Pacific-time "
         "start comment as described in ISSUE_LIFECYCLE.md. Dispatch independent tasks "
         "to native Codex subagents and continue selecting work "
@@ -1771,81 +2217,258 @@ class DispatchStopped(RuntimeError):
 
 
 def launch(repos: list[str], changes: list[dict] | None = None, lock_fd: int | None = None,
-           retirements: list[dict] | None = None, run_context: dict | None = None) -> int:
-    platform.launch_prerequisites()
-    platform.prepare_state(STATE)
-    command = [platform.executable("codex"), "exec", "--json", "-C", str(ROOT), "-"]
+           retirements: list[dict] | None = None, run_context: dict | None = None, *, state) -> int:
+    try:
+        platform.launch_prerequisites()
+        platform.prepare_state(STATE)
+        executable = platform.executable("codex")
+    except (OSError, RuntimeError) as error:
+        state['pending']['pre_launch_failure'] = True
+        raise OSError('Launch prerequisites unavailable') from error
     with platform.open_lock(STATE / 'stop-intent.lock') as intent:
         platform.lock_exclusive(intent, blocking=platform.platform_name() == 'linux')
         if STOP_REQUEST.exists():
             raise DispatchStopped('Graph stop requested before native launch')
+        # Check again after prerequisites and stop serialization. Preserve the
+        # preceding log if inputs or evidence changed after durable admission.
+        profile = state['pending'].get('profile')
+        try:
+            current = inference.admission(CONFIG, STATE, state, executable)
+            if current != profile:
+                raise inference.Unavailable('Inference selection changed before native launch.')
+        except inference.Unavailable as error:
+            state['pending']['pre_launch_failure'] = True
+            raise OSError(str(error)) from None
+        if STOP_REQUEST.exists():
+            raise DispatchStopped('Graph stop requested during readiness check')
+        identity = state['pending'].get('source_identity')
+        if identity and activation_source().get('identity') != identity:
+            state['pending']['pre_launch_failure'] = True
+            raise OSError('Running source changed during admission. Preserve work and drain.')
+        command = [executable, "exec", "--json", *inference.arguments(profile), "-C", str(ROOT), "-"]
         print("Launching native Codex coordinator", flush=True)
-        with (STATE / "coordinator.jsonl").open("w", encoding="utf-8") as log:
+        log_path = STATE / 'coordinator.jsonl'
+        if log_path.exists() or log_path.is_symlink():
+            platform.check_private(log_path)
+        environment = {**os.environ, "VEZRYN_GRAPH_ROOT": str(ROOT), "VEZRYN_GRAPH_STATE": str(STATE),
+                       "VEZRYN_GRAPH_PYTHON": sys.executable}
+        environment.pop('VEZRYN_GRAPH_ADMISSION_ID', None)
+        if platform.platform_name() == 'linux' and (profile or {}).get('readiness') == 'native':
+            environment['VEZRYN_GRAPH_ADMISSION_ID'] = state['pending']['admission_id']
+        with log_path.open("w", encoding="utf-8") as log:
             platform.file_permissions(STATE / "coordinator.jsonl")
             # Preserve the existing lock if the watcher exits before its coordinator.
             with platform.coordinator_launch(lock_fd) as options:
-                proc = subprocess.Popen(command, stdin=subprocess.PIPE, stdout=log, stderr=subprocess.STDOUT,
-                                        **options, env={**os.environ, "VEZRYN_GRAPH_ROOT": str(ROOT),
-                                                        "VEZRYN_GRAPH_PYTHON": sys.executable})
+                try:
+                    proc = subprocess.Popen(command, stdin=subprocess.PIPE, stdout=log, stderr=subprocess.STDOUT,
+                                            **options, env=environment)
+                except OSError:
+                    state['pending']['pre_launch_failure'] = True
+                    raise
     assert proc.stdin is not None
     try:
+        state['pending']['process'] = {'pid': proc.pid, 'start': platform.process_start(proc.pid)}
+        save_run_state(state)
         proc.stdin.write(coordinator_prompt(repos, changes, retirements, run_context).encode("utf-8"))
     finally:
         proc.stdin.close()
     return proc.wait()
 
 
+def bounded_wakes(runs, previous, observed, changes, closeouts):
+    """Replay only unacknowledged transitions. Never consume omitted work."""
+    legacy = runs.get('reconciled_wakes') or {}
+    acknowledged = set()
+    if (isinstance(legacy, dict) and isinstance(legacy.get('admission'), str)
+            and legacy['admission'] != previous.get('reconciled-admission')
+            and isinstance(legacy.get('digests'), list)
+            and all(isinstance(d, str) and re.fullmatch('[a-f0-9]{64}', d) for d in legacy['digests'])):
+        acknowledged.update(legacy['digests'])
+        observed['reconciled-admission'] = legacy['admission']
+    elif 'reconciled-admission' in previous:
+        observed['reconciled-admission'] = previous['reconciled-admission']
+
+    def batch(items, key_for):
+        result = []
+        for item in items:
+            key = key_for(item)
+            if key in observed and acknowledged:
+                encoded = json.dumps([key, observed[key]], sort_keys=True).encode()
+                if hashlib.sha256(encoded).hexdigest() in acknowledged:
+                    continue
+            if len(result) < custody.BATCH:
+                result.append(item)
+            elif key in previous:
+                observed[key] = previous[key]
+            else:
+                observed.pop(key, None)
+        return result
+
+    return (batch(changes, lambda row: row.get('parent') or 'dependency-scan:' + row['repository']),
+            batch(closeouts, lambda row: 'retirement:' + row['issue'].lower()))
+
+
+def acknowledge(runs, observations):
+    # If the watcher died after reconciliation, finish only the receipt write.
+    # Idempotent even when that write succeeded but the second commit failed.
+    if 'acknowledged' in runs:
+        observations = runs['acknowledged']
+        save_observations(observations)
+        del runs['acknowledged']
+        save_run_state(runs)
+    return observations
+
+
 def watch(interval: int, once: bool) -> None:
     platform.require("runtime_lock")
     platform.prepare_state(STATE)
-    platform.native_journal(ROOT, STATE)  # Refuse unresolved legacy Windows history before dispatch.
+    platform.native_journal(ROOT, STATE)  # Refuse unresolved source-local history.
     with platform.open_lock(STATE / "watcher.lock") as lock:
         try:
             platform.lock_exclusive(lock)
         except BlockingIOError as error:
             raise RuntimeError("Graph watcher is already running") from error
+        runs = load_run_state()
+        if runs.get('unreadable'):
+            raise RuntimeError(runs['hold']['next_action'])
+        # Preserve the v1 reader's only recovery path until the operator
+        # verifies old work and explicitly adopts a qualified selection.
+        if runs['version'] == 1 and inference.legacy_selection(STATE, runs):
+            raise inference.Unavailable(inference.TRANSITION)
         from graph_update import record_launch
         record_launch()
-        runs = load_run_state()
         try:
-            observations = json.loads((STATE / "dependency-wakes.json").read_text())
+            observations = custody.read(STATE / 'dependency-wakes.json')
             if not isinstance(observations, dict):
                 raise ValueError("Invalid dependency wake receipts")
-        except (FileNotFoundError, ValueError):
-            # Receipts are disposable, not authoritative dependency state.
+        except FileNotFoundError:
             observations = {}
         while True:
             if STOP_REQUEST.exists():
                 print("Graph stopping: no new assignments", flush=True)
                 return
-            repos = enrolled()  # Live reload: enrollment/revocation only controls watcher reads.
+            bindings, held = verified_scope()
+            repos = list(bindings)
+            recovery = refresh_run_state(runs, repos, held)
+            if runs.get('pending'):
+                print('Prior host active or unverified. Retain pending admission and inspect its lifetime.', flush=True)
+                if once:
+                    return
+                for _ in range(interval):
+                    if STOP_REQUEST.exists():
+                        return
+                    time.sleep(1)
+                continue
+            observations = acknowledge(runs, observations)
             issues, failures = backlog(repos)
             dependencies, changes, dependency_failures = dependency_changes(repos, observations)
             retirements, closeouts, retirement_failures = retirement_changes(repos, observations)
-            recovery = refresh_run_state(runs, repos)
+            if retirement_failures:
+                print(f'Retirement reads incomplete: {retirement_failures}. Preserve existing source.', flush=True)
+            # Do not mark a partial blocked index fully reconciled.
+            for name in held:
+                dependencies['dependency-scan:' + name] = {'status': 'unknown'}
             previous_source = runs.get('source_activation') or observations.get('runtime-source', {})
-            activation, source_changes = activation_changes(activation_source(), dependencies, {'runtime-source': previous_source})
+            current_source = activation_source()
+            activation, source_changes = activation_changes(current_source, dependencies, {'runtime-source': previous_source})
+            deferred = custody.waiting(runs)
+            source_changes = [c for c in source_changes if c['parent'] not in deferred][:custody.BATCH]
+            # Keep wake receipts for temporarily inaccessible scopes, but never
+            # pass those stale retirements to the coordinator.
+            retained = {k: v for k, v in observations.items()
+                        if k.removeprefix('retirement:').split('#')[0] in held}
+            observed = {**retained, **dependencies, **retirements, 'runtime-source': activation}
+            scope = {repo.lower() for repo in repos}
+            resume = {k for k in runs.get('recovery_refs', []) if reference(k)[0] in scope} - deferred
+            recovery = recovery or bool(resume)
+            changes = [change for change in changes if change.get('parent') not in deferred]
+            closeouts = [item for item in closeouts if item['issue'].lower() not in deferred]
+            changes, closeouts = bounded_wakes(runs, observations, observed, changes, closeouts)
             changes.extend(source_changes)
-            observed = {**dependencies, **retirements, 'runtime-source': activation}
+            retirements = {item['issue'].lower(): item for item in closeouts}
+            for key in deferred:
+                for name in (key, 'retirement:' + key):
+                    if name in observations:
+                        observed[name] = observations[name]
+                    else:
+                        observed.pop(name, None)
             if activation != observations.get('runtime-source') and activation['status'] == 'unverified':
                 print('Source activation unverified: '+activation['diagnostic']+'; '+activation['next_action'], flush=True)
-            diagnostic = dict(activation)
-            if source_changes:
-                # Keep the event unacknowledged through ownership holds. The
-                # attempted run and its source receipt reconcile in one state save.
-                diagnostic['last_verified'] = previous_source.get('last_verified')
-            if runs.get('source_activation') != diagnostic:
-                runs['source_activation'] = diagnostic
+            if runs.get('source_activation') != activation:
+                runs['source_activation'] = activation
                 save_run_state(runs)
+            if source_changes:
+                # Remove only admitted parents. The unabridged list remains on
+                # disk until the corresponding admission is reconciled.
+                admitted = {change['parent'] for change in source_changes}
+                activation = dict(activation, pending_reconciliation=[
+                    key for key in activation['pending_reconciliation'] if key not in admitted])
+                observed['runtime-source'] = activation
             if dependency_failures:
                 print(f'Dependency observations incomplete: {dependency_failures}; unknown/stale, never cleared', flush=True)
             if STOP_REQUEST.exists():
                 print("Graph stopping: no new assignments", flush=True)
                 return
-            eligible = [issue for issue in issues if issue_key(issue) not in runs['issues'] or not runs['issues'][issue_key(issue)].get('quarantined',True)]
+            excluded = custody.excluded(runs)
+            eligible = [issue for issue in issues if issue_key(issue) not in excluded]
+            if repos and not runs.get('hold') and (eligible or changes or closeouts or recovery):
+                # The scan can be long. Check both the live namespace and the
+                # exact local binding again before persisting a launch.
+                # Rotate fresh and recovery reads independently so a prefix
+                # of failed reads cannot starve the rest of either queue.
+                fresh = custody.rotate({issue_key(i) for i in eligible}, runs.get('ready_after', ''))
+                if fresh:
+                    runs['ready_after'] = fresh[-1]
+                recovery_batch = custody.rotate(resume, runs.get('resume_after', ''))
+                if recovery_batch:
+                    runs['resume_after'] = recovery_batch[-1]
+                before = read_dispositions(fresh)
+                before.update(read_dispositions(recovery_batch))
+                eligible = [i for i in eligible if before.get(issue_key(i), {}).get('disposition') == 'ready'
+                            and before[issue_key(i)].get('retirement') != 'pending'
+                            and not before[issue_key(i)].get('claim_fingerprint')]
+                resume = {key for key in recovery_batch
+                          if not before.get(key, {}).get('disposition', 'unknown').startswith('unknown')}
+                # Existing claims or pending source are never new assignments.
+                resume.update(key for key in fresh if before.get(key, {}).get('disposition') == 'ready'
+                              and (before[key].get('claim_fingerprint') or before[key].get('retirement') == 'pending'))
+                recovery = bool(resume)
+                refs = {issue_key(i) for i in eligible} | resume | set(retirements)
+                refs.update(change['parent'] for change in changes if reference(change.get('parent', '')))
+                before.update(read_dispositions(refs - before.keys()))
+                before = {k: v for k, v in before.items() if k in refs}
+                save_run_state(runs)
+                confirmed, _ = verified_scope(bindings)
+                if confirmed != bindings:
+                    # Dependency and retirement evidence can span repositories.
+                    # Rebuild it next scan. Independent ready work can proceed.
+                    observed = observations
+                    repos = list(confirmed)
+                    scope = {repo.lower() for repo in repos}
+                    eligible = [issue for issue in eligible if issue['repo'] in confirmed]
+                    refs = {issue_key(issue) for issue in eligible}
+                    before = {k: v for k, v in before.items() if k in refs}
+                    changes, source_changes, closeouts, retirements, recovery, resume = [], [], [], {}, False, set()
+            outage = None
+            work = repos and (eligible or changes or closeouts or recovery)
+            if current_source['status'] != 'verified':
+                outage = 'Running source changed or unknown. Preserve work and inspect graph version --json.'
+            elif (work and (runs.get('selection') or {}).get('readiness') == 'native'
+                  and current_source.get('kind') == 'archive'):
+                outage = 'Native execution requires a verified Git checkout. Preserve the archive and follow the install guide.'
+            elif work and not runs.get('hold'):
+                if STOP_REQUEST.exists():
+                    print('Graph stopping: no new assignments', flush=True)
+                    return
+                try:
+                    profile = inference.admission(CONFIG, STATE, runs)
+                except inference.Unavailable as error:
+                    outage = str(error)
             if runs.get('hold'):
                 print('Dispatch held: '+runs['hold']['reason']+'; workers preserved; use graph status',flush=True)
-            elif eligible or changes or closeouts or recovery:
+            elif outage:
+                print(f'Dispatch held. {outage}', flush=True)
+            elif work:
                 # One gate with the idle updater. Never create pending effects or
                 # launch after an automatic/manual stop wins this boundary.
                 with platform.open_lock(STATE / 'dispatch.lock') as dispatch:
@@ -1857,26 +2480,34 @@ def watch(interval: int, once: bool) -> None:
                         if STOP_REQUEST.exists():
                             print('Graph stopping: no new assignments', flush=True)
                             return
-                        refs = {issue_key(issue) for issue in eligible}
-                        refs.update(change['parent'] for change in changes if isinstance(change.get('parent'),str) and reference(change['parent']))
-                        refs.update(item['issue'].lower() for item in retirements.values() if reference(item.get('issue','')))
-                        before = read_dispositions(refs)
-                        pending = {'issues':sorted(refs), 'repositories':repos, 'prior_session':native_session(),
+                        pending = {'admission_id': uuid.uuid4().hex, 'source_identity': current_source['identity'],
+                                   'admitted_at': int(time.time()), 'profile': profile, 'recovery_issues': sorted(resume),
+                                   'issues':sorted(refs), 'repositories':repos, 'prior_session':native_session(),
                                    'ready_issues':[issue_key(i)for i in eligible],
                                    'source_activation':activation if source_changes else None,
+                                   'wake_receipts': observed,
                                    'journal_checkpoint':journal_checkpoint(),
                                    'before':{k:clean_source(v) for k,v in before.items()},
                                    'retirements':[item['issue'].lower() for item in retirements.values() if reference(item.get('issue',''))],
                                    'exit_status':None}
+                        if len(json.dumps(observed, sort_keys=True, allow_nan=False).encode()) > custody.LIMIT:
+                            raise RuntimeError('Wake records exceed the private file limit. Preserve existing custody.')
+                        if (profile or {}).get('readiness') == 'native':
+                            pending['watcher'] = {'pid': os.getpid(), 'start': platform.process_start(os.getpid())}
                         runs['pending'] = pending
                         save_run_state(runs)  # Durable before launch: restart must reconcile, never blindly replay.
-                        context = {'ready_candidates':[issue_key(i) for i in eligible],
-                                   'scoped_unresolved':{k:{'observation':v['observation'],'next_action':v['next_action']} for k,v in runs['issues'].items() if v.get('quarantined',True)},
+                        context = {'inference_profile': profile, 'ready_candidates':[issue_key(i) for i in eligible],
+                                   'scoped_unresolved': sorted(refs & excluded),
+                                   'excluded_count': len(excluded),
                                    'resume_existing_session':(runs.get('last_run') or {}).get('session'),
-                                   'source_activation':activation,
+                                   'source_activation': {k: activation[k] for k in ('status', 'identity', 'running', 'guidance')
+                                                         if k in activation},
+                                   'recovery_only': sorted(resume),
+                                   'awaiting_worker_reads': sorted(k for k in deferred if reference(k)[0] in scope)[:custody.BATCH],
+                                   'awaiting_worker_read_count': len(deferred),
                                    'source_recovery_event':recovery}
                         try:
-                            pending['exit_status'] = launch(repos, changes, lock.fileno(), list(retirements.values()), context)
+                            pending['exit_status'] = launch(repos, changes, lock.fileno(), list(retirements.values()), context, state=runs)
                         except DispatchStopped:
                             runs['pending'] = None  # No launch/log replacement occurred.
                             save_run_state(runs)
@@ -1886,16 +2517,16 @@ def watch(interval: int, once: bool) -> None:
                             pending['launch_error'] = 'native_launch_unavailable'
                             print(f'Native coordinator launch unavailable: {error}', file=sys.stderr, flush=True)
                         save_run_state(runs)
-                        reconcile_run(runs, pending, enrolled())
+                        verified, unavailable = verified_scope(confirmed)
+                        reconcile_run(runs, pending, list(verified), unavailable)
                         # Receipt acknowledgment records a checked source/diagnostic, never semantic success.
-                        observations = observed
-                        save_observations(observations)
+                        observations = acknowledge(runs, observations)
                         print(f"Coordinator exit diagnostic: {pending.get('exit_status')} (not completion)",flush=True)
-            elif not issues and failures == 0:
+            elif not issues and failures == 0 and not held:
                 print('No status:ready issues in enrolled repositories',flush=True)
             elif not eligible and issues:
                 print('Ready work has scoped unresolved dispositions; independent new work remains eligible; use graph status',flush=True)
-            if not changes and not closeouts:
+            if not outage and not changes and not closeouts and not runs.get('pending') and observations != observed:
                 observations = observed
                 save_observations(observations)
             if once:
@@ -1907,6 +2538,136 @@ def watch(interval: int, once: bool) -> None:
                 time.sleep(1)
 
 
+def admitted_coordinator(runs):
+    """Recognize an existing native admission, without creating a new one."""
+    import fcntl
+    import graph_update
+
+    pending = runs.get('pending') or {}
+    process = pending.get('process') or {}
+    selected = runs.get('selection') or {}
+    thread = os.environ.get('CODEX_THREAD_ID')
+    admission = os.environ.get('VEZRYN_GRAPH_ADMISSION_ID', '')
+    if not (runs['version'] == 2 and re.fullmatch('[0-9a-f]{32}', admission)
+            and admission == pending.get('admission_id') and thread and thread == native_session()
+            and 'prior_session' in pending and thread != pending['prior_session']
+            and pending.get('exit_status', False) is None and not pending.get('launch_error')
+            and not pending.get('pre_launch_failure') and type(process.get('pid')) is int
+            and process['pid'] > 0 and isinstance(process.get('start'), str) and process['start']
+            and selected.get('readiness') == 'native' and selected == pending.get('profile')):
+        return False
+    info = STATE.lstat()
+    if not stat.S_ISDIR(info.st_mode) or info.st_uid != os.getuid() or info.st_mode & 0o077:
+        return False
+    # Both locks span the native process wait. A stale state file or a
+    # previously matching session alone cannot establish this boundary.
+    for name in ('watcher.lock', 'dispatch.lock'):
+        with platform.private_read(STATE / name) as lock:
+            try:
+                fcntl.flock(lock, fcntl.LOCK_SH | fcntl.LOCK_NB)
+            except BlockingIOError:
+                continue
+            return False
+    receipt = custody.read(STATE / 'watcher-launch.json')
+    source = graph_update.source_identity(admitted_sandbox=True)
+    revision = graph_update.installed(source)
+    guidance = graph_update.guidance_digest()
+    identity = hashlib.sha256(json.dumps([revision, source['manifest_sha256'], guidance]).encode()).hexdigest()
+    active = runs.get('source_activation') or {}
+    if not (revision and source['kind'] == 'git' and receipt.get('version') == 2 and receipt.get('installed') == revision
+            and type(receipt.get('pid')) is int and receipt['pid'] > 0
+            and isinstance(receipt.get('start'), str) and receipt['start']
+            and pending.get('watcher') == {'pid': receipt['pid'], 'start': receipt['start']}
+            and receipt.get('runtime') == graph_update.runtime_hash()
+            and receipt.get('manifest') == source['manifest_sha256'] and receipt.get('guidance') == guidance
+            and all(receipt.get(k) == v for k, v in graph_update.local_context().items())
+            and type(receipt.get('launchedAt')) is int and type(pending.get('admitted_at')) is int
+            and 0 < receipt['launchedAt'] <= pending['admitted_at'] <= time.time()
+            and active.get('status') == 'verified' and active.get('identity') == identity == pending.get('source_identity')):
+        return False
+    policy = {}
+    inference.resolve(inference.inventory(CONFIG), selected['name'], pinned=selected, admitted=True, policy=policy)
+    inference.check_observations(STATE, selected)
+    return policy == runs.get('execution_policy')
+
+
+def dispatch_status():
+    runs = load_run_state()
+    view = custody.dispatch(runs, STOP_REQUEST)
+    if view not in ('no_global_hold', 'pending'):
+        return view
+    try:
+        bound = platform.platform_name() == 'linux' and (
+            'VEZRYN_GRAPH_ADMISSION_ID' in os.environ or
+            ('CODEX_THREAD_ID' in os.environ and view == 'pending'
+             and ((runs.get('pending') or {}).get('profile') or {}).get('readiness') == 'native'))
+        if bound:
+            valid = admitted_coordinator(runs)
+        else:
+            inference.admission(CONFIG, STATE, runs)
+            identity = (runs.get('pending') or {}).get('source_identity')
+            valid = not identity or activation_source().get('identity') == identity
+    except (inference.Unavailable, *inference.READ_ERRORS, AttributeError, KeyError):
+        valid = False
+    latest = load_run_state()
+    current = custody.dispatch(latest, STOP_REQUEST)
+    if current not in ('no_global_hold', 'pending'):
+        return current
+    return current if valid and latest == runs else 'held'
+
+
+def adopt_native(runs, data, args):
+    # The caller owns the lifetime lock. Only one atomic state save follows.
+    def evidence():
+        try:
+            return inference.adoption_evidence(CONFIG, STATE, runs, data, args.name, args.previous_config,
+                                               native_session(), args.work_root, args.previous_journal)
+        except (*inference.READ_ERRORS, AttributeError, KeyError, subprocess.SubprocessError):
+            raise inference.Unavailable('Verify the retained private v1 profile, launch and selection evidence.') from None
+
+    original = evidence()
+    policy = {}
+    profile = inference.resolve(data, args.name, renew=True, policy=policy)
+    window = original['last_run']['profile'].get('window')
+    inference.require(window is None or type(window) is int and window == profile['window'],
+                      'Restore the previously admitted context window.')
+    inference.check_observations(STATE, profile)
+    inference.require(load_run_state() == runs and original == evidence(),
+                      'Prior custody changed during adoption. Preserve both installations.')
+    # Preserve fields that the first new reconciliation will replace.
+    runs.update(prior_installation=original, execution_policy=policy, selection=profile)
+    return profile
+
+
+def inference_command(args):
+    try:
+        if args.action in ('use', 'adopt'):
+            platform.prepare_state(STATE)
+            with platform.open_lock(STATE / 'watcher.lock') as lock:
+                platform.lock_exclusive(lock)
+                runs = load_run_state()
+                data = inference.inventory(CONFIG)
+                if args.action == 'adopt':
+                    profile = adopt_native(runs, data, args)
+                else:
+                    profile = inference.choose(data, STATE, runs, args.name)
+                if profile.get('readiness') == 'native' and data != inference.inventory(CONFIG):
+                    raise inference.Unavailable('Profile changed during selection. Inspect graph inference list.')
+                save_run_state(runs)
+                result = {'selected': profile, 'ready': True,
+                          'requested_max_threads': runs['execution_policy']['requested_max_threads']}
+        else:
+            result = inference.report(CONFIG, STATE, load_run_state(), args.action == 'list')
+    except BlockingIOError:
+        result = {'ready': False, 'reason': 'Stop and drain the watcher before selecting a profile.'}
+    except (OSError, RuntimeError, ValueError):
+        result = {'ready': False, 'reason': 'Check private state access and watcher ownership.'}
+    except inference.Unavailable as error:
+        result = {'ready': False, 'reason': str(error)}
+    print(json.dumps({'schema_version': 1, **result}, indent=None if args.json else 2))
+    return int(result.get('ready') is False)
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     sub = parser.add_subparsers(dest="command", required=True)
@@ -1914,17 +2675,37 @@ def main() -> int:
     sub.add_parser("doctor", help="Read-only accounts-free local preflight; no dispatch").add_argument("--json", action="store_true")
     queue = sub.add_parser("queue", help="Read current GitHub ready-label candidates; no dispatch")
     queue.add_argument("--json", action="store_true")
+    queue.add_argument('--dispatch-only', action='store_true', help='Stop, ownership and readiness checks. A selected native route contacts the service.')
+    sub.add_parser('rollback-empty', help='Offline transition for an empty v2 state only')
     queue.add_argument("--explain", action="store_true", help="Bounded read-only observed reasons; never eligibility authority")
+    report = sub.add_parser('report', help='Read private admission and delivery evidence offline')
+    report.add_argument('--issue', help='Filter to OWNER/REPO#N or issue URL')
+    report.add_argument('--json', action='store_true')
     status = sub.add_parser("status", help="Read local post-run disposition diagnostics; no network or inference")
     status_format = status.add_mutually_exclusive_group()
     status_format.add_argument("--details", action="store_true")
     status_format.add_argument("--json", action="store_true")
-    sub.add_parser("library", help="Show effective Markdown paths and override precedence").add_argument(
-        "--explain", action="store_true", help="Read-only provenance JSON; omit absolute paths and contents")
+    status_format.add_argument('--issue', help='Local diagnostics for OWNER/REPO#N or issue URL')
+    methods.add_options(sub.add_parser('library', help='Read effective guidance and render private worker inserts'))
+    routes = sub.add_parser('inference', help='List locally. Native use and status contact the selected service.')
+    options = routes.add_subparsers(dest='action', required=True)
+    for action in ('list', 'status', 'use', 'adopt'):
+        route = options.add_parser(action)
+        if action in ('use', 'adopt'):
+            route.add_argument('name')
+        if action == 'adopt':
+            route.add_argument('--previous-config', type=Path, required=True)
+            route.add_argument('--work-root', type=Path, help='Verify a single explicit task directory addition')
+            route.add_argument('--previous-journal', type=Path, help='Verify prior name-only worker lifecycles')
+        route.add_argument('--json', action='store_true')
     repo_cmd = sub.add_parser("repo", help="Manage watched GitHub repositories")
     repo_sub = repo_cmd.add_subparsers(dest="action", required=True)
-    for name in ("add", "revoke", "list"):
-        p = repo_sub.add_parser(name)
+    for name, help_text in (
+            ('add', 'Verify and enroll a new canonical repository'),
+            ('bind', 'Verify an existing legacy name or reconcile a same-ID rename'),
+            ('revoke', 'Remove a repository from discovery'),
+            ('list', 'List configured names locally, including held repositories')):
+        p = repo_sub.add_parser(name, help=help_text)
         if name != "list":
             p.add_argument("repository")
     check = repo_sub.add_parser("check", help="Explicit authenticated read-only repository preflight; no dispatch")
@@ -1939,17 +2720,43 @@ def main() -> int:
             print(json.dumps(platform.capabilities()))
         elif args.command == "doctor":
             print_doctor(args.json)
+        elif args.command == "rollback-empty":
+            rollback()
+        elif args.command == "inference":
+            return inference_command(args)
         elif args.command == "queue":
+            if args.dispatch_only:
+                if args.explain:
+                    parser.error('--dispatch-only does not read remote explanations')
+                view = dispatch_status()
+                print(json.dumps({'schema_version': 1, 'dispatch': view}) if args.json else 'Dispatch: ' + view)
+                return 0
             return print_queue(args.json, args.explain)
+        elif args.command == "report":
+            key = None
+            if args.issue is not None:
+                ref = reference(args.issue)
+                if not ref:
+                    parser.error('Expected OWNER/REPO#N or an issue URL')
+                key = f'{ref[0]}#{ref[1]}'
+            return reporting.display(load_run_state(), key, args.json)
         elif args.command == "status":
-            run_status(args.details, args.json)
+            if args.issue is not None:
+                ref = reference(args.issue)
+                if not ref:
+                    parser.error('Expected OWNER/REPO#N or an issue URL')
+                custody.issue_status(load_run_state(), f'{ref[0]}#{ref[1]}')
+            else:
+                run_status(args.details, args.json)
         elif args.command == "library":
             overrides = Path(os.environ.get(
                 "VEZRYN_GRAPH_LIBRARY", str(CONFIG.parent / "library"))).expanduser()
-            if args.explain:
-                print(json.dumps(library_explain(ROOT, overrides), indent=2))
+            output = methods.render(ROOT, overrides, args)
+            if args.packet or args.core or args.read is not None:
+                # Preserve UTF-8 and embedded line endings on every host.
+                sys.stdout.buffer.write(output.encode('utf-8') + b'\n')
             else:
-                print(library_instructions(ROOT, overrides))
+                print(output)
         elif args.command == "repo":
             if args.action == "check":
                 return print_repo_check(args.repository, args.json)
@@ -1958,7 +2765,12 @@ def main() -> int:
             if args.interval < 1:
                 parser.error("--interval must be positive")
             watch(args.interval, args.once)
-    except (ValueError, RuntimeError, tomllib.TOMLDecodeError) as error:
+    except OSError:
+        if args.command != 'repo':
+            raise
+        print('Enrollment unavailable. Check file access and private configuration.', file=sys.stderr)
+        return 1
+    except (ValueError, RuntimeError, tomllib.TOMLDecodeError, inference.Unavailable) as error:
         print(error, file=sys.stderr)
         return 1
     except KeyboardInterrupt:

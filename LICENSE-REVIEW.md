@@ -1,4 +1,5 @@
 # License and notice review — Apache-2.0
+<!-- Modified by Vezryn Graph contributors for Graph Community v0.2.0 (2026). -->
 
 Graph Community is public under the unmodified [Apache-2.0 LICENSE](LICENSE),
 included in MANIFEST.json. The owner represented first-party development without
@@ -75,3 +76,46 @@ Community adaptations retain the generic method and remove private operational
 references. Source lineage and comparison evidence are retained privately outside
 the payload. This bounded source assessment does not certify legal title or
 unknown external inputs and does not extend to excluded creative material.
+
+## Effective guidance and planning
+
+The [current inventory](docs/GUIDANCE-REVIEW.md) identifies the expanded
+catalog. The policy revisions, new methods and local renderer are authored
+changes on the existing Community source. They include AI-assisted text
+and code. No external design assets, third-party guidance bodies, new
+runtime dependencies or private organization profiles were included.
+The earlier review of excluded material does not extend to its later use.
+Keep existing notices and attribution. Maintainers must still review
+contributor rights, generated content and any new source before release.
+
+
+## Optional native readiness
+
+The adapter, tests and documentation are AI-assisted changes to Community
+source using the Python standard library. The client remains separately
+installed. The package contains synthetic protocol fixtures, no client
+implementation, account data or linked runtime components. Existing
+notices and attribution remain. Maintainers retain responsibility for
+contributor rights and any later release decision.
+
+## Local evidence and portable methods
+
+The local history, runtime checks, route continuity, worker methods,
+documentation and tests are AI-assisted changes to Community source.
+They use existing standard-library facilities and original examples. No
+external media, private client assets or new third-party code are included.
+Retain the existing notices and review contributor rights before release.
+
+## v0.2.0 package identity and onboarding
+
+The package metadata, version report, checks, release notes and updated
+tutorials are AI-assisted changes to existing Graph Community source. The
+examples use the bundled greeting fixture and separately installed Python,
+Git and shell tools. These changes add no external code, media or runtime
+dependency. Preserve existing notices. Check contributor rights, generated
+content and the final source inventory separately before publication.
+
+The related v0.2.0 transition work uses AI-assisted implementation and
+synthetic fixtures based on a comparison of record schemas. It adds no
+copied private implementation, live records or third-party dependency.
+Review the integrated source and notices again at release time.

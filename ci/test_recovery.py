@@ -1,3 +1,4 @@
+# Modified by Vezryn Graph contributors for Graph Community v0.2.0 (2026).
 """Synthetic post-handoff chronology and restart checks; no native worker or account."""
 import copy
 from pathlib import Path
@@ -21,7 +22,7 @@ def connection(nodes):
 
 
 def comment(body, at='2026-11-10T10:00:00Z'):
-    return {'body': body, 'url': 'https://github.com/example/project/issues/1#issuecomment-1',
+    return {'author': {'login': 'sample'}, 'body': body, 'url': 'https://github.com/example/project/issues/1#issuecomment-1',
             'createdAt': at}
 
 
@@ -178,7 +179,7 @@ class RecoveryTests(unittest.TestCase):
         self.assertFalse(self.refresh(state(), raw))
 
     def test_bounded_read_requests_both_completeness_directions(self):
-        with patch.object(watcher, 'dependency_query', return_value={'repository': {'i1': source()}}) as query:
+        with patch.object(watcher, 'dependency_query', return_value={'viewer': {'login': 'sample'}, 'repository': {'isArchived': False, 'i1': source()}}) as query:
             observed = watcher.read_dispositions([KEY])
         self.assertEqual(observed[KEY]['ready_recovery_chronology'], 'verified')
         text = query.call_args.args[0]
