@@ -1,3 +1,4 @@
+# Modified by Vezryn Graph contributors for Graph Community v0.2.0 (2026).
 """Thin OS boundary. Capability availability is not installation qualification."""
 from __future__ import annotations
 
@@ -36,16 +37,14 @@ def paths():
 
 
 def native_journal(root, state=None):
-    """Windows sandbox workspaces are writable; ownership facts stay private."""
+    """Keep new events in the selected private profile, never the source."""
     legacy = root / '.graph/subagent-events.jsonl'
-    if platform_name() != 'windows':
-        return legacy
     try:
         legacy.lstat()
     except FileNotFoundError:
         pass
     else:
-        raise RuntimeError('Legacy Windows native journal requires ownership reconciliation; preserve history')
+        raise RuntimeError('Legacy native journal requires ownership reconciliation. Preserve history and follow the upgrade guide.')
     return (paths()[1] if state is None else state) / 'subagent-events.jsonl'
 
 
@@ -355,7 +354,7 @@ def file_permissions(path):
 
 
 @contextmanager
-def private_read(path, limit=8 * 1024 * 1024):
+def private_read(path, limit=8 * 1024 * 1024, *, shared=False):
     if platform_name() == 'windows':
         # The protected parent excludes untrusted replacement. Revalidate both
         # open descriptor metadata and native owner/DACL before exposing bytes.
@@ -372,7 +371,7 @@ def private_read(path, limit=8 * 1024 * 1024):
     fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
     try:
         info = os.fstat(fd)
-        if not stat.S_ISREG(info.st_mode) or info.st_uid != os.getuid() or info.st_mode & 0o077 or info.st_nlink != 1 or info.st_size > limit:
+        if not stat.S_ISREG(info.st_mode) or info.st_uid != os.getuid() or info.st_mode & (0o022 if shared else 0o077) or info.st_nlink != 1 or info.st_size > limit:
             raise ValueError('Untrusted or oversized local evidence')
         with os.fdopen(os.dup(fd), 'rb') as file:
             yield file

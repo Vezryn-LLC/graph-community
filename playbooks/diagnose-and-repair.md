@@ -1,11 +1,19 @@
-# Diagnose and Repair
+# Diagnose and repair
+<!-- Modified by Vezryn Graph contributors for Graph Community v0.2.0 (2026). -->
 
-**Use for:** bugs, regressions and production behavior that is demonstrably broken.
+Recreate the bad result on the affected version. Find a nearby success,
+such as the same request with one field changed or a passing adjacent
+revision. Keep the rest of the setup fixed. If the original case now
+passes, establish which correction reached which users before editing.
 
-1. Locate the observed failure and reproduce it in the smallest useful way.
-2. Trace the executing path and find the earliest real defect, rather than patching around symptoms.
-3. Repair the cause with a narrow change. Delete now-obsolete workarounds when appropriate.
-4. Re-run the failing case and affected integration checks, reusing existing evidence where valid.
-5. Publish the fix, update the issue/PR and return to the original objective. Log a separate bug only for a distinct actionable problem.
+Follow both executions to the first difference that could explain the
+result. Where causes compete, choose one observation that separates them.
+For example, an absent record and a display filter can both produce an
+empty page. Check what the actual page received. Write down which result
+would support each explanation. If the prediction fails, discard that
+diagnosis and any workaround based on it. Test the remaining explanation.
 
-**Useful skills:** `repair-and-resume`, `change-aware-verification`. Do not turn a one-line fix into an architecture campaign.
+Repair the cause. Replay the original failure and nearby success, then
+exercise the affected caller. Report the versions, deciding observation,
+change and remaining gaps. Resume the original task within its delivery
+terms. For draft-only work verify the draft flag and leave it in place.

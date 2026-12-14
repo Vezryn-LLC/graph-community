@@ -1,4 +1,6 @@
+# Modified by Vezryn Graph contributors for Graph Community v0.2.0 (2026).
 """Offline library/packaging regressions; fake client, no model or GitHub calls."""
+import hashlib
 import importlib.util
 import json
 import os
@@ -58,14 +60,14 @@ class LibraryTests(unittest.TestCase):
             invalid_root = base / 'not a directory'
             invalid_root.write_text('private content')
             self.assertEqual(library.explain(root, invalid_root)['override_root'], 'invalid')
-            self.assertEqual(library.resolve(root, invalid_root), library.resolve(root, base / 'missing'))
+            self.assertEqual(library.resolve(root, invalid_root), {})
             with patch.object(library, 'resolve', side_effect=PermissionError(str(base))):
                 failed = library.explain(root, overrides)
             self.assertEqual(failed['diagnostic'], 'library_inspection_unavailable')
             self.assertNotIn(str(base), json.dumps(failed))
 
     @unittest.skipIf(os.name == 'nt', 'Symlink creation may require Windows privileges')
-    def test_explain_symlinks_preserve_existing_resolution(self):
+    def test_broken_local_choices_never_reactivate_defaults(self):
         with tempfile.TemporaryDirectory(prefix='Community symlink provenance ') as folder:
             base = Path(folder)
             root, overrides = base / 'bundled', base / 'overrides with spaces'
@@ -82,13 +84,16 @@ class LibraryTests(unittest.TestCase):
             self.assertEqual(library.resolve(root, overrides)['playbooks/check.md'], target)
             target.unlink()
             report = library.explain(root, overrides)['entries'][0]
-            self.assertEqual(report['provenance'], 'bundled')
+            self.assertEqual(report['provenance'], 'missing')
             self.assertEqual(report['diagnostics'], ['invalid_override_file'])
+            self.assertEqual(library.resolve(root, overrides), {})
             marker = overrides / 'playbooks/check.md.disabled'
             marker.symlink_to(base / 'absent marker target')
             report = library.explain(root, overrides)['entries'][0]
-            self.assertEqual(report['provenance'], 'bundled')
+            self.assertEqual(report['provenance'], 'disabled')
             self.assertIn('broken_disable_marker', report['diagnostics'])
+            link.unlink()
+            self.assertEqual(library.resolve(root, overrides), {})
             target.write_text('# Local\n')
             marker.unlink()
             marker.symlink_to(target)
@@ -110,7 +115,7 @@ class LibraryTests(unittest.TestCase):
             report = json.loads(run('--explain').stdout)
             self.assertEqual(report['version'], 1)
             self.assertEqual(report['override_root'], 'missing')
-            self.assertEqual(len(report['entries']), 38)
+            self.assertEqual(len(report['entries']), 47)
             self.assertNotIn(str(ROOT), json.dumps(report))
             self.assertEqual(list(base.iterdir()), [])
             self.assertEqual(run().stdout, normal)
@@ -122,11 +127,11 @@ class LibraryTests(unittest.TestCase):
             for name in ('policies', 'playbooks', 'skills'):
                 shutil.copytree(ROOT / name, install / name)
             initial = library.resolve(install, overrides)
-            self.assertEqual(len(initial), 38)
-            self.assertEqual(sum(name.startswith('playbooks/') for name in initial), 22)
-            self.assertEqual(sum(name.startswith('skills/') for name in initial), 10)
+            self.assertEqual(len(initial), 47)
+            self.assertEqual(sum(name.startswith('playbooks/') for name in initial), 25)
+            self.assertEqual(sum(name.startswith('skills/') for name in initial), 15)
             self.assertTrue(all(path.is_relative_to(install) for path in initial.values()))
-            self.assertFalse(any('creative-' in name for name in initial))
+            self.assertIn('policies/CREATIVE_ROUTING.md', initial)
             with patch.object(watcher, 'CONFIG', base / 'config/repos.toml'):
                 self.assertEqual(watcher.enrolled(), [])
             replacement = overrides / 'playbooks/implement-and-deliver.md'
@@ -189,6 +194,12 @@ pathlib.Path(os.environ["TEST_PACKET"]).write_text(json.dumps({{"argv": sys.argv
             state = base / 'state'
             env = {'VEZRYN_GRAPH_LIBRARY': str(overrides), 'TEST_PACKET': str(packet),
                    'TEST_ISSUE': 'https://github.com/example/project/issues/1'}
+            def launch():
+                run = {'version': 2, 'pending': {'issues': [], 'repositories': ['example/project']},
+                       'hold': None, 'issues': {}}
+                status = watcher.launch(['example/project'], state=run)
+                self.assertGreater(run['pending']['process']['pid'], 0)
+                return status
             # Only discovery/prerequisite checks are substituted. The real launch
             # function creates the process, streams its inventory and waits for it.
             with patch.dict(os.environ, env), patch.object(watcher, 'STATE', state), \
@@ -198,7 +209,7 @@ pathlib.Path(os.environ["TEST_PACKET"]).write_text(json.dumps({{"argv": sys.argv
                 for playbook, skill in routes:
                     selected = [f'playbooks/{playbook}.md', f'skills/{skill}/SKILL.md']
                     with self.subTest(playbook=playbook), patch.dict(os.environ, {'TEST_SELECTED': json.dumps(selected)}):
-                        self.assertEqual(watcher.launch(['example/project']), 0)
+                        self.assertEqual(launch(), 0)
                         result = json.loads(packet.read_text())
                         self.assertEqual(result['argv'], ['exec', '--json', '-C', str(ROOT), '-'])
                         self.assertEqual(result['original_issue'], env['TEST_ISSUE'])
@@ -207,7 +218,7 @@ pathlib.Path(os.environ["TEST_PACKET"]).write_text(json.dumps({{"argv": sys.argv
                         self.assertEqual(result['instructions'], [effective[name].read_text() for name in selected])
                 replacement.with_name(replacement.name + '.disabled').touch()
                 with patch.dict(os.environ, {'TEST_SELECTED': json.dumps(['playbooks/implement-and-deliver.md'])}):
-                    self.assertEqual(watcher.launch(['example/project']), 0)
+                    self.assertEqual(launch(), 0)
                     result = json.loads(packet.read_text())
                     self.assertEqual(result['missing'], ['playbooks/implement-and-deliver.md'])
                     self.assertEqual(result['instructions'], [])
@@ -247,6 +258,143 @@ pathlib.Path(os.environ["TEST_PACKET"]).write_text(json.dumps({{"argv": sys.argv
                             'commit', '-q', '--allow-empty', '-m', 'Unrelated root'], check=True)
             with self.assertRaisesRegex(AssertionError, 'Unexpected Git roots'):
                 package_check.check_history(root)
+
+
+class PacketTests(unittest.TestCase):
+    issue = 'https://github.com/example/project/issues/7'
+
+    def setUp(self):
+        directory = tempfile.TemporaryDirectory(prefix='Worker guidance ')
+        self.addCleanup(directory.cleanup)
+        home = Path(directory.name)
+        self.local = home / 'overrides'
+        self.env = dict(os.environ, HOME=str(home), USERPROFILE=str(home),
+                        VEZRYN_GRAPH_LIBRARY=str(self.local), VEZRYN_GRAPH_CONFIG=str(home / 'repos.toml'),
+                        VEZRYN_GRAPH_STATE=str(home / 'state'))
+
+    def cli(self, *args, failure=False):
+        result = subprocess.run([sys.executable, '-B', str(ROOT / 'watcher.py'), 'library', *args],
+                                capture_output=True, env=self.env)
+        if failure:
+            self.assertNotEqual(result.returncode, 0)
+            self.assertEqual(result.stdout, b'')
+            self.assertNotIn(str(self.local).encode(), result.stderr)
+        else:
+            self.assertEqual(result.returncode, 0, result.stderr)
+        return result.stdout
+
+    def hook(self, event):
+        result = subprocess.run([sys.executable, '-B', str(ROOT / '.codex/hooks/lifecycle.py')],
+                                input=json.dumps({'hook_event_name': event}), text=True,
+                                env=self.env, capture_output=True, check=True)
+        message = json.loads(result.stdout)['hookSpecificOutput']['additionalContext']
+        limit = json.loads((ROOT / '.codex/hooks.json').read_text())['hooks'][event][0]['hooks'][0]
+        self.assertLessEqual(len(message.encode()), limit['additionalContextLimit'])
+        return message
+
+    def test_core_and_topics_respect_whole_replacements_and_code_examples(self):
+        policy = self.local / 'policies/ISSUE_SELECTION.md'
+        policy.parent.mkdir(parents=True)
+        body = b'# Local rules\n```md\n<!-- graph-on-demand -->\n## Example\n```\n## Always\nCheck owner.'
+        policy.write_bytes(body)
+        self.assertIn(body, self.cli('--core'))
+        self.cli('--read', 'ISSUE_SELECTION#resolve-blocked-dependencies', failure=True)
+        topic = b'## Test one\n~~~md\n## Example\n~~~\nOnly for tests.'
+        policy.write_bytes(body + b'\n<!-- graph-on-demand -->\n' + topic)
+        brief = self.cli('--core')
+        self.assertIn(b'ISSUE_SELECTION topics: test-one', brief)
+        self.assertNotIn(b'Only for tests.', brief)
+        self.assertIn(b'plan-large-delivery', brief)
+        self.assertNotIn(b'# Visible work', brief)
+        self.assertEqual(self.cli('--read', 'ISSUE_SELECTION#test-one'), topic + b'\n')
+        for suffix in (b'\n## Test one\nduplicate', b'\n<!-- graph-on-demand -->', b'\n## '):
+            policy.write_bytes(body + b'\n<!-- graph-on-demand -->\n' + topic + suffix)
+            with self.assertRaises(ValueError):
+                library.core(library.resolve(ROOT, self.local))
+            self.assertEqual(self.cli('--read', 'ISSUE_SELECTION'), policy.read_bytes() + b'\n')
+
+    def test_all_delivery_boundaries_and_selected_methods(self):
+        entries = library.resolve(ROOT, self.local)
+        topics = library.sections(library.document(entries, 'policies/DELEGATION.md'))[1]
+        paths = [('at-merge', 'implement-and-deliver', 'change-aware-verification'),
+                 ('draft-only', 'prepare-draft-pr', 'source-custody'),
+                 ('staged', 'design-and-prototype', 'visual-critique'),
+                 ('evidence-only', 'investigate-and-recommend', 'evidence-review'),
+                 ('contribution', 'independent-review', 'interaction-accessibility')]
+        self.assertEqual(set(library.MODES), {row[0] for row in paths})
+        for mode, playbook, skill in paths:
+            with self.subTest(mode=mode):
+                output = library.packet(entries, [self.issue, mode, playbook, skill, skill])
+                self.assertEqual(output.splitlines()[0], self.issue)
+                self.assertIn(topics['worker-instructions'], output)
+                self.assertEqual('Graph retirement pending' in output, mode != 'contribution')
+                for selected in library.MODES:
+                    self.assertEqual(topics[selected] in output, mode == selected)
+                for name in ('policies/ENGINEERING.md', f'playbooks/{playbook}.md', f'skills/{skill}/SKILL.md'):
+                    self.assertEqual(output.count(entries[name].read_bytes().decode()), 1)
+        for args in (['example/project#7', 'staged', 'implement-and-deliver'],
+                     [self.issue, 'release', 'implement-and-deliver'],
+                     [self.issue, 'staged', '../policies/ENGINEERING']):
+            with self.assertRaises(ValueError):
+                library.packet(entries, args)
+        for policy, name in [('ISSUE_LIFECYCLE', 'parent-delivery'), ('ISSUE_LIFECYCLE', 'activation-recovery'),
+                             ('DELEGATION', 'interruption-and-handoff'), ('ROUTING_MATRIX', 'specialist-methods')]:
+            self.assertIn(name, library.sections(entries[f'policies/{policy}.md'].read_bytes().decode())[1])
+
+    def test_prompt_hooks_and_private_packet_share_effective_inputs(self):
+        key = 'policies/ENGINEERING.md'
+        policy = self.local / key
+        policy.parent.mkdir(parents=True)
+        literal = '# Only this replacement\r\nKeep this — exactly.\r\n'.encode()
+        policy.write_bytes(literal)
+        packet = ['--packet', self.issue, 'staged', 'implement-and-deliver']
+        output = self.cli(*packet)
+        self.assertIn(literal, output)
+        self.assertIn(hashlib.sha256(literal).hexdigest().encode(), output)
+        self.assertIn('library --core', self.hook('SessionStart'))
+        self.assertIn(literal.decode(), self.hook('SubagentStart'))
+        with patch.dict(os.environ, self.env):
+            prompt = watcher.coordinator_prompt(['example/project'])
+            self.assertIn('library --packet', prompt)
+            self.assertIn(json.dumps(str(policy.resolve())), prompt)
+            self.assertNotIn(json.dumps(str(ROOT / key)), prompt)
+            policy.write_text('long replacement ' * 100)
+            self.assertIn('complete effective ENGINEERING', self.hook('SubagentStart'))
+            policy.write_bytes(b'\xff')
+            self.cli(*packet, failure=True)
+            self.assertIn('unavailable', self.hook('SubagentStart'))
+            marker = policy.with_name(policy.name + '.disabled')
+            if os.name != 'nt':
+                policy.unlink()
+                policy.symlink_to(self.local / 'missing')
+                self.assertNotIn(key, watcher.coordinator_prompt(['example/project']))
+                self.cli('--core', failure=True)
+                self.cli(*packet, failure=True)
+                self.assertIn('unavailable', self.hook('SubagentStart'))
+                policy.unlink()
+                marker.symlink_to(self.local / 'missing')
+            else:
+                marker.touch()
+            self.assertNotIn(key, watcher.coordinator_prompt(['example/project']))
+            self.assertIn('unavailable', self.hook('SubagentStart'))
+            self.cli('--core', failure=True)
+            self.cli(*packet, failure=True)
+
+    def test_missing_worker_terms_and_disabled_methods_never_fall_back(self):
+        terms = self.local / 'policies/DELEGATION.md'
+        terms.parent.mkdir(parents=True)
+        terms.write_text('Only local instructions.')
+        args = ['--packet', self.issue, 'staged', 'design-and-prototype', 'visual-critique']
+        self.cli(*args, failure=True)
+        terms.write_text('Local\n<!-- graph-on-demand -->\n## Worker instructions\nLocal role\n'
+                         '## Staged\nLocal boundary\n## Worker closeout\nLocal handoff\n')
+        self.assertIn(b'Local boundary', self.cli(*args))
+        for key in ('skills/visual-critique/SKILL.md', 'playbooks/design-and-prototype.md'):
+            marker = self.local / (key + '.disabled')
+            marker.parent.mkdir(parents=True)
+            marker.touch()
+            self.cli(*args, failure=True)
+            marker.unlink()
 
 
 if __name__ == '__main__':

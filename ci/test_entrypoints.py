@@ -1,3 +1,4 @@
+# Modified by Vezryn Graph contributors for Graph Community v0.2.0 (2026).
 """Offline routing: Linux subprocesses and platform-isolated Python wrappers.
 
 Platform-name mocks exercise argument routing, not native macOS/Windows services.
@@ -51,6 +52,7 @@ class EntrypointTests(unittest.TestCase):
                 'raise SystemExit(int(os.environ["TEST_EXIT"]))\n')
             env = self.env(root)
             commands = (['doctor'], ['doctor', '--json'], ['queue'], ['queue', '--json'],
+                        ['report', '--issue', 'example/project#3', '--json'],
                         ['library'], ['library', '--explain'], ['repo', 'check', '--json'],
                         ['repo', 'check', 'example/project', '--json'])
             for name in self.names():
@@ -62,6 +64,19 @@ class EntrypointTests(unittest.TestCase):
                             self.assertEqual(result.returncode, code, result.stderr)
                             self.assertEqual(result.stdout, (json.dumps(args) + '\n').encode())
                             self.assertEqual(result.stderr, b'underlying diagnostic\n')
+
+    def test_private_packet_bytes_via_platform_adapters(self):
+        with tempfile.TemporaryDirectory(prefix='Community packet forwarding ') as folder:
+            env = self.env(Path(folder))
+            args = ['library', '--packet', 'https://github.com/example/project/issues/7',
+                    'draft-only', 'prepare-draft-pr', 'source-custody']
+            baseline = self.run_cli([sys.executable, '-B', str(ROOT / 'watcher.py')], args, env)
+            self.assertEqual(baseline.returncode, 0, baseline.stderr)
+            for name in self.names():
+                with self.subTest(platform=name):
+                    result = self.run_cli(entrypoint(name), args, env)
+                    self.assertEqual(result.returncode, 0, result.stderr)
+                    self.assertEqual(result.stdout, baseline.stdout)
 
     def test_real_watcher_diagnostics_and_visible_invalid_flags(self):
         with tempfile.TemporaryDirectory(prefix='Community diagnostics ') as folder:
